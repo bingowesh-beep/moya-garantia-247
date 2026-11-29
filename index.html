@@ -1,61 +1,7 @@
-<!DOCTYPE html>
-<html lang="ru">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Моя Гарантия 24/7</title>
-<style>
-body{margin:0;font-family:Arial;background:#eef4fb;color:#17365d}
-header{background:#0756a5;color:white;padding:25px 15px;text-align:center}
-main{max-width:500px;margin:20px auto;padding:15px}
-.card{background:white;padding:20px;margin-bottom:15px;border-radius:14px;box-shadow:0 3px 12px #0001}
-h2{margin-top:0}
-input,button{box-sizing:border-box;width:100%;padding:14px;margin-top:10px;border-radius:8px;font-size:16px}
-input{border:1px solid #ccd6e0}
-button{background:#0875d1;color:white;border:0;font-weight:bold}
-small{color:#687b8e}
-</style>
-</head>
-<body>
-<header>
-<h1>МОЯ ГАРАНТИЯ 24/7</h1>
-<p>Сервис гарантии и обслуживания</p>
-</header>
-<main>
-<section class="card">
-<h2>Проверить гарантию</h2>
-<input id="number" placeholder="Введите номер гарантии">
-<button onclick="checkWarranty()">Проверить</button>
-<p id="result"></p>
-</section>
-<section class="card">
-<h2>Заявка на обслуживание</h2>
-<input id="name" placeholder="Ваше имя">
-<input id="phone" placeholder="Номер телефона">
-<input id="address" placeholder="Адрес">
-<input id="problem" placeholder="Опишите проблему">
-<button onclick="sendRequest()">Отправить заявку</button>
-<p id="requestResult"></p>
-</section>
-<section class="card">
-<h2>Поддержка</h2>
-<p>Свяжитесь с диспетчером через Telegram.</p>
-<a href="https://t.me/MoyaGarantia247Bot"><button>Открыть Telegram</button></a>
-</section>
-<p style="text-align:center"><small>© Моя Гарантия 24/7</small></p>
-</main>
-<script>
-function checkWarranty(){
-document.getElementById('result').textContent='База гарантий пока не подключена. Обратитесь к диспетчеру.';
-}
-function sendRequest(){
-let n=document.getElementById('name').value;
-let p=document.getElementById('phone').value;
-let a=document.getElementById('address').value;
-let d=document.getElementById('problem').value;
-if(!n||!p||!a||!d){document.getElementById('requestResult').textContent='Заполните все поля.';return;}
-document.getElementById('requestResult').textContent='Форма готова, но отправка заявок пока не подключена. Обратитесь к диспетчеру.';
-}
-</script>
-</body>
-</html>
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Моя Гарантия 24/7</title><meta name="description" content="Проверка электронной гарантии и заявка на обслуживание"><link rel="stylesheet" href="style.css"><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script></head>
+<body><header class="hero"><div class="top"><div class="brand"><span class="mark">✓</span><span>МОЯ ГАРАНТИЯ <b>24/7</b></span></div><select id="lang" aria-label="Язык"><option value="ru">Русский</option><option value="uz">O‘zbekcha</option></select></div><div class="heroText"><div class="eyebrow" data-ru="НАДЁЖНОСТЬ • КАЧЕСТВО • ОТВЕТСТВЕННОСТЬ" data-uz="ISHONCH • SIFAT • MAS’ULIYAT">НАДЁЖНОСТЬ • КАЧЕСТВО • ОТВЕТСТВЕННОСТЬ</div><h1 data-ru="Ваша работа — под гарантией" data-uz="Ishlaringiz kafolat ostida">Ваша работа — под гарантией</h1><p data-ru="Проверьте гарантию или оставьте заявку на обслуживание онлайн." data-uz="Kafolatni tekshiring yoki xizmat uchun onlayn ariza yuboring.">Проверьте гарантию или оставьте заявку на обслуживание онлайн.</p></div></header>
+<main><div class="grid"><section class="panel"><div class="icon">⌕</div><h2 data-ru="Проверить гарантию" data-uz="Kafolatni tekshirish">Проверить гарантию</h2><p class="muted" data-ru="Введите номер, указанный в вашем гарантийном документе." data-uz="Kafolat hujjatida ko‘rsatilgan raqamni kiriting.">Введите номер, указанный в вашем гарантийном документе.</p><form id="checkForm"><label data-ru="Номер гарантии" data-uz="Kafolat raqami">Номер гарантии</label><input id="warrantyNo" placeholder="MG-2026-000001" required><button class="primary" data-ru="Проверить гарантию" data-uz="Kafolatni tekshirish">Проверить гарантию</button></form><div id="checkResult" class="result" aria-live="polite"></div></section>
+<section class="panel"><div class="icon">＋</div><h2 data-ru="Заявка на обслуживание" data-uz="Xizmat uchun ariza">Заявка на обслуживание</h2><p class="muted" data-ru="Опишите вопрос — наша служба свяжется с вами." data-uz="Muammoni yozing — xizmatimiz siz bilan bog‘lanadi.">Опишите вопрос — наша служба свяжется с вами.</p><form id="requestForm"><label data-ru="Ф.И.О." data-uz="F.I.Sh.">Ф.И.О.</label><input name="customer_name" required><label data-ru="Телефон" data-uz="Telefon">Телефон</label><input name="phone" type="tel" placeholder="+998 __ ___ __ __" required><label data-ru="Адрес объекта" data-uz="Obyekt manzili">Адрес объекта</label><input name="address"><label data-ru="Вид работ" data-uz="Ish turi">Вид работ</label><select name="work_type"><option>Электрика / Elektr</option><option>Сантехника / Santexnika</option><option>Ремонт котла / Qozon ta’miri</option><option>Другое / Boshqa</option></select><label data-ru="Описание проблемы" data-uz="Muammo tavsifi">Описание проблемы</label><textarea name="description" rows="3" required></textarea><button class="primary" data-ru="Отправить заявку" data-uz="Ariza yuborish">Отправить заявку</button></form><div id="requestResult" class="result" aria-live="polite"></div></section></div>
+<section class="support"><div><div class="eyebrow" data-ru="МЫ НА СВЯЗИ" data-uz="BIZ ALOQADAMIZ">МЫ НА СВЯЗИ</div><h2 data-ru="Нужна помощь?" data-uz="Yordam kerakmi?">Нужна помощь?</h2><p data-ru="Напишите нам в Telegram — поможем разобраться." data-uz="Telegram orqali yozing — yordam beramiz.">Напишите нам в Telegram — поможем разобраться.</p></div><a class="telegram" href="https://t.me/MoyaGarantia247Bot" target="_blank" rel="noopener">Telegram 24/7 ↗</a></section><p class="adminLink"><a href="admin.html" data-ru="Вход для администратора" data-uz="Administrator kirishi">Вход для администратора</a></p></main><footer>© 2026 Моя Гарантия 24/7 <span data-ru="Электронный сервис гарантий" data-uz="Elektron kafolat xizmati">Электронный сервис гарантий</span></footer>
+<script src="config.js"></script><script src="app.js"></script></body></html>
