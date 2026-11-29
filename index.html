@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Моя Гарантия 24/7</title>
+<style>
+body{margin:0;font-family:Arial;background:#eef4fb;color:#17365d}
+header{background:#0756a5;color:white;padding:25px 15px;text-align:center}
+main{max-width:500px;margin:20px auto;padding:15px}
+.card{background:white;padding:20px;margin-bottom:15px;border-radius:14px;box-shadow:0 3px 12px #0001}
+h2{margin-top:0}
+input,button{box-sizing:border-box;width:100%;padding:14px;margin-top:10px;border-radius:8px;font-size:16px}
+input{border:1px solid #ccd6e0}
+button{background:#0875d1;color:white;border:0;font-weight:bold}
+small{color:#687b8e}
+</style>
+</head>
+<body>
+<header>
+<h1>МОЯ ГАРАНТИЯ 24/7</h1>
+<p>Сервис гарантии и обслуживания</p>
+</header>
+<main>
+<section class="card">
+<h2>Проверить гарантию</h2>
+<input id="number" placeholder="Введите номер гарантии">
+<button onclick="checkWarranty()">Проверить</button>
+<p id="result"></p>
+</section>
+<section class="card">
+<h2>Заявка на обслуживание</h2>
+<input id="name" placeholder="Ваше имя">
+<input id="phone" placeholder="Номер телефона">
+<input id="address" placeholder="Адрес">
+<input id="problem" placeholder="Опишите проблему">
+<button onclick="sendRequest()">Отправить заявку</button>
+<p id="requestResult"></p>
+</section>
+<section class="card">
+<h2>Поддержка</h2>
+<p>Свяжитесь с диспетчером через Telegram.</p>
+<a href="https://t.me/MoyaGarantia247Bot"><button>Открыть Telegram</button></a>
+</section>
+<p style="text-align:center"><small>© Моя Гарантия 24/7</small></p>
+</main>
+<script>
+function checkWarranty(){
+document.getElementById('result').textContent='База гарантий пока не подключена. Обратитесь к диспетчеру.';
+}
+function sendRequest(){
+let n=document.getElementById('name').value;
+let p=document.getElementById('phone').value;
+let a=document.getElementById('address').value;
+let d=document.getElementById('problem').value;
+if(!n||!p||!a||!d){document.getElementById('requestResult').textContent='Заполните все поля.';return;}
+document.getElementById('requestResult').textContent='Форма готова, но отправка заявок пока не подключена. Обратитесь к диспетчеру.';
+}
+</script>
+</body>
+</html>
