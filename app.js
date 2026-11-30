@@ -45,8 +45,8 @@ async function start() {
 
     const d = await request("me");
 
-    if (d.role === "admin") return adminPage();
-    if (d.role === "client") return clientPage();
+    if (d.role === "admin") return await adminPage();
+if (d.role === "client") return await clientPage();
 
     app.innerHTML = `
       <h2>Моя Гарантия 24/7</h2>
