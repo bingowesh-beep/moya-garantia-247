@@ -18,7 +18,7 @@ function bindMaterialsPreview(form){if(!form)return;const area=form.querySelecto
 
 function durationToDays(form){const f=new FormData(form),n=Number(f.get("warranty_value"));return n*(f.get("warranty_unit")==="weeks"?7:1);}
 
-async function request(action,fields={}){const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,initData:tg?.initData||"",...fields})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Ошибка сервера");return d;}
+async function request(action,fields={}){const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,initData:tg?.initData||"",...fields}),signal:AbortSignal.timeout(15000)});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Ошибка сервера");return d;}
 function err(e){alert(e?.message||"Ошибка");}
 function photos(items){if(!items?.length)return '<p class="muted">Фотографии пока не добавлены.</p>';return '<div class="photos">'+items.map(p=>p.signed_url?'<a href="'+esc(p.signed_url)+'" target="_blank" rel="noopener"><img src="'+esc(p.signed_url)+'" alt="Фото работы"><small>'+(p.photo_type==="before"?"До работы":"После работы")+'</small></a>':"").join("")+'</div>';}
 function materials(items){if(!items?.length)return '<p class="muted">Материалы не указаны.</p>';return '<div class="table-wrap"><table><thead><tr><th>Материал</th><th>Кол-во</th><th>Цена</th><th>Сумма</th></tr></thead><tbody>'+items.map(m=>'<tr><td>'+esc(m.material_name)+'</td><td>'+esc(m.quantity)+'</td><td>'+money(m.price)+'</td><td>'+money(Number(m.quantity||0)*Number(m.price||0))+'</td></tr>').join("")+'</tbody></table></div>';}
