@@ -1,233 +1,27 @@
-
-const app = document.getElementById("app");
-const API = window.APP_CONFIG.API_URL;
-const tg = window.Telegram?.WebApp;
-
-tg?.ready();
-tg?.expand();
-
-function esc(v) {
-  return String(v ?? "").replace(/[&<>"']/g, c => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;",
-    '"': "&quot;", "'": "&#39;"
-  })[c]);
-}
-
-function money(v) {
-  return Number(v || 0).toLocaleString("ru-RU") + " сум";
-}
-
-async function request(action, fields = {}) {
-  const r = await fetch(API, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      action,
-      initData: tg?.initData || "",
-      ...fields
-    })
-  });
-  const d = await r.json();
-  if (!r.ok || !d.ok) throw new Error(d.error || "Ошибка сервера");
-  return d;
-}
-
-function errorBox(e) {
-  alert(e.message || "Произошла ошибка");
-}
-
-async function start() {
-  try {
-    if (!tg?.initData) {
-      app.innerHTML = "<h2>Моя Гарантия 24/7</h2><p>Откройте приложение через Telegram.</p>";
-      return;
-    }
-
-    const d = await request("me");
-
-    if (d.role === "admin") return await adminPage();
-if (d.role === "client") return await clientPage();
-
-    app.innerHTML = `
-      <h2>Моя Гарантия 24/7</h2>
-      <p>${esc(d.message)}</p>
-      <p>Свяжитесь с мастером для привязки вашего Telegram.</p>`;
-  } catch (e) {
-    app.innerHTML = `
-      <h2>Моя Гарантия 24/7</h2>
-      <p>Ошибка: ${esc(e.message)}</p>
-      <button onclick="location.reload()">Повторить</button>`;
-  }
-}
-
-async function adminPage() {
-  const d = await request("admin_dashboard");
-
-  app.innerHTML = `
-    <h2>Моя Гарантия 24/7</h2>
-    <h3>Панель администратора</h3>
-
-    <section class="panel">
-      <h3>Добавить клиента</h3>
-      <form id="clientForm">
-        <input name="full_name" placeholder="Ф.И.О. клиента" required>
-        <input name="phone" placeholder="Телефон" required>
-        <input name="telegram_id" placeholder="Telegram ID клиента">
-        <button>Сохранить клиента</button>
-      </form>
-    </section>
-
-    <section class="panel">
-      <h3>Добавить работу</h3>
-      <form id="jobForm">
-        <select name="client_id" required>
-          <option value="">Выберите клиента</option>
-          ${(d.clients || []).map(c => `
-            <option value="${c.id}">${esc(c.full_name)} — ${esc(c.phone)}</option>
-          `).join("")}
-        </select>
-
-        <input name="job_title" placeholder="Название работы" required>
-        <textarea name="description" placeholder="Описание работы"></textarea>
-
-        <label>Дата начала работы</label>
-        <input type="date" name="start_date" required
-          value="${new Date().toISOString().slice(0,10)}">
-
-        <input type="number" name="labor_cost" placeholder="Стоимость работы" min="0" value="0">
-        <input type="number" name="materials_cost" placeholder="Стоимость материалов" min="0" value="0">
-
-        <label>Гарантия в месяцах</label>
-        <input type="number" name="warranty_months" min="0" max="120" value="12" required>
-
-        <label>Материалы: название; количество; цена</label>
-        <textarea name="materials" placeholder="Кабель; 10; 5000&#10;Розетка; 2; 25000"></textarea>
-
-        <label>
-          <input type="checkbox" name="third_party_interference">
-          Вмешательство третьих лиц
-        </label>
-
-        <textarea name="third_party_notes" placeholder="Описание вмешательства"></textarea>
-        <button>Создать гарантийную запись</button>
-      </form>
-    </section>
-
-    <section class="panel">
-      <h3>Клиенты (${(d.clients || []).length})</h3>
-      ${(d.clients || []).map(c => `
-        <p><b>${esc(c.full_name)}</b><br>
-        Телефон: ${esc(c.phone)}<br>
-        Telegram ID: ${esc(c.telegram_id || "Не привязан")}</p><hr>
-      `).join("") || "Клиентов пока нет"}
-    </section>
-
-    <section class="panel">
-      <h3>Гарантийные записи (${(d.jobs || []).length})</h3>
-      ${(d.jobs || []).map(j => `
-        <p><b>${esc(j.job_title)}</b><br>
-        Клиент: ${esc(j.clients?.full_name || "")}<br>
-        Начало: ${esc(j.start_date)}<br>
-        Окончание гарантии: ${esc(j.warranty_end)}<br>
-        Стоимость работы: ${money(j.labor_cost)}<br>
-        Стоимость материалов: ${money(j.materials_cost)}<br>
-        ${j.third_party_interference
-          ? "<b>Есть отметка о вмешательстве третьих лиц. Требуется проверка администратора.</b>"
-          : ""}
-        </p><hr>
-      `).join("") || "Записей пока нет"}
-    </section>
-  `;
-
-  document.getElementById("clientForm").onsubmit = async e => {
-    e.preventDefault();
-    const f = new FormData(e.target);
-    try {
-      await request("admin_create_client", {
-        full_name: f.get("full_name"),
-        phone: f.get("phone"),
-        telegram_id: f.get("telegram_id")
-      });
-      alert("Клиент добавлен");
-      await adminPage();
-    } catch (err) {
-      errorBox(err);
-    }
-  };
-
-  document.getElementById("jobForm").onsubmit = async e => {
-    e.preventDefault();
-    const f = new FormData(e.target);
-
-    try {
-      const materials = String(f.get("materials") || "")
-        .split("\n")
-        .filter(x => x.trim())
-        .map(line => {
-          const p = line.split(";").map(x => x.trim());
-          return {
-            material_name: p[0],
-            quantity: Number(p[1] || 1),
-            price: Number(p[2] || 0)
-          };
-        });
-
-      await request("admin_create_job", {
-        client_id: Number(f.get("client_id")),
-        job_title: f.get("job_title"),
-        description: f.get("description"),
-        start_date: f.get("start_date"),
-        labor_cost: Number(f.get("labor_cost")),
-        materials_cost: Number(f.get("materials_cost")),
-        warranty_months: Number(f.get("warranty_months")),
-        materials,
-        third_party_interference: f.has("third_party_interference"),
-        third_party_notes: f.get("third_party_notes")
-      });
-
-      alert("Гарантийная запись создана");
-      await adminPage();
-    } catch (err) {
-      errorBox(err);
-    }
-  };
-}
-
-async function clientPage() {
-  const d = await request("client_jobs");
-
-  app.innerHTML = `
-    <h2>Моя Гарантия 24/7</h2>
-    <h3>Здравствуйте, ${esc(d.client.full_name)}</h3>
-    <p>Ваши гарантийные записи:</p>
-
-    ${(d.jobs || []).map(j => `
-      <section class="panel">
-        <h3>${esc(j.job_title)}</h3>
-        <p>${esc(j.description || "")}</p>
-        <p>Дата начала: ${esc(j.start_date)}</p>
-        <p>Срок гарантии: ${esc(j.warranty_months)} месяцев</p>
-        <p>Гарантия до: <b>${esc(j.warranty_end)}</b></p>
-        <p>Стоимость работы: ${money(j.labor_cost)}</p>
-        <p>Материалы: ${money(j.materials_cost)}</p>
-
-        <h4>Материалы</h4>
-        ${(j.materials || []).map(m => `
-          <p>${esc(m.material_name)} — ${esc(m.quantity)} шт. — ${money(m.price)}</p>
-        `).join("") || "<p>Нет данных</p>"}
-
-        <h4>История обслуживания</h4>
-        ${(j.warranty_history || []).map(h => `
-          <p>${esc(h.event_description)} — ${esc(h.created_at)}</p>
-        `).join("") || "<p>История пока пуста</p>"}
-
-        ${j.third_party_interference
-          ? "<p><b>Есть отметка о вмешательстве третьих лиц. Обратитесь к мастеру для проверки.</b></p>"
-          : ""}
-      </section>
-    `).join("") || "<p>Гарантийных записей пока нет.</p>"}
-  `;
-}
-
+const app=document.getElementById("app");
+const API=window.APP_CONFIG.API_URL;
+const tg=window.Telegram?.WebApp;
+tg?.ready();tg?.expand();
+const TERMS="Гарантия распространяется на выполненные работы и материалы, указанные в записи. Не покрывает естественный износ, неправильную эксплуатацию, внешние воздействия и неисправности, не связанные с выполненной работой. При проблеме клиент обращается к мастеру для осмотра.";
+const THIRD="Если клиент или третьи лица без согласования вмешивались в отремонтированный узел, меняли подключение, конструкцию или настройки, гарантийное обращение по затронутой части требует проверки. Если подтверждено, что неисправность вызвана таким вмешательством, гарантия на эту часть работ может быть прекращена.";
+function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function money(v){return Number(v||0).toLocaleString("ru-RU")+" сум";}
+function dateRu(v){if(!v)return "—";const d=new Date(String(v).slice(0,10)+"T00:00:00");return isNaN(d)?"—":d.toLocaleDateString("ru-RU");}
+async function request(action,fields={}){const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,initData:tg?.initData||"",...fields})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Ошибка сервера");return d;}
+function err(e){alert(e?.message||"Ошибка");}
+function photos(items){if(!items?.length)return '<p class="muted">Фотографии пока не добавлены.</p>';return '<div class="photos">'+items.map(p=>p.signed_url?'<a href="'+esc(p.signed_url)+'" target="_blank" rel="noopener"><img src="'+esc(p.signed_url)+'" alt="Фото работы"><small>'+(p.photo_type==="before"?"До работы":"После работы")+'</small></a>':"").join("")+'</div>';}
+function materials(items){if(!items?.length)return '<p class="muted">Материалы не указаны.</p>';return '<div class="table-wrap"><table><thead><tr><th>Материал</th><th>Кол-во</th><th>Цена</th><th>Сумма</th></tr></thead><tbody>'+items.map(m=>'<tr><td>'+esc(m.material_name)+'</td><td>'+esc(m.quantity)+'</td><td>'+money(m.price)+'</td><td>'+money(Number(m.quantity||0)*Number(m.price||0))+'</td></tr>').join("")+'</tbody></table></div>';}
+function adminTools(j){return '<details class="admin-tools"><summary>Управление записью №'+esc(j.id)+'</summary><form class="edit-job-form" data-id="'+esc(j.id)+'"><label>Название<input name="job_title" value="'+esc(j.job_title)+'" required></label><label>Описание<textarea name="description">'+esc(j.description||"")+'</textarea></label><div class="form-grid"><label>Дата начала<input type="date" name="start_date" value="'+esc(j.start_date)+'" required></label><label>Гарантия, месяцев<input type="number" name="warranty_months" min="0" max="120" value="'+esc(j.warranty_months??12)+'"></label><label>Стоимость работы<input type="number" name="labor_cost" min="0" value="'+esc(j.labor_cost||0)+'"></label><label>Стоимость материалов<input type="number" name="materials_cost" min="0" value="'+esc(j.materials_cost||0)+'"></label></div><label class="check"><input type="checkbox" name="third_party_interference" '+(j.third_party_interference?"checked":"")+'> Вмешательство третьих лиц</label><label>Описание вмешательства<textarea name="third_party_notes">'+esc(j.third_party_notes||"")+'</textarea></label><label>Комментарий в историю<textarea name="event_description" placeholder="Осмотр, гарантийный ремонт..."></textarea></label><button class="primary">Сохранить изменения</button></form><div class="upload-grid"><label>Фото до<input type="file" accept="image/jpeg,image/png,image/webp" data-photo-job="'+j.id+'" data-photo-type="before"></label><label>Фото после<input type="file" accept="image/jpeg,image/png,image/webp" data-photo-job="'+j.id+'" data-photo-type="after"></label></div><form class="history-form" data-id="'+j.id+'"><label>Добавить в историю<textarea name="event_description" required></textarea></label><button class="secondary">Добавить</button></form><form class="materials-form" data-id="'+j.id+'"><label>Заменить материалы (название; количество; цена)<textarea name="materials">'+(j.materials||[]).map(m=>esc(m.material_name)+"; "+esc(m.quantity)+"; "+esc(m.price)).join("\n")+'</textarea></label><button class="secondary">Сохранить материалы</button></form><button class="danger delete-job" data-id="'+j.id+'">Удалить гарантийную запись</button></details>';}
+function jobCard(j,admin){const flagged=j.third_party_interference;return '<article class="job-card"><div class="job-head"><div><span class="eyebrow">ГАРАНТИЙНАЯ ЗАПИСЬ №'+esc(j.id)+'</span><h3>'+esc(j.job_title)+'</h3>'+(admin?'<p class="muted">Клиент: '+esc(j.clients?.full_name||"")+' · '+esc(j.clients?.phone||"")+'</p>':"")+'</div><span class="status '+(flagged?"warn":"good")+'">'+(flagged?"Стороннее вмешательство отмечено":"Гарантийная запись")+'</span></div><div class="details-grid"><div><small>Дата начала</small><b>'+dateRu(j.start_date)+'</b></div><div><small>Гарантия до</small><b>'+dateRu(j.warranty_end)+'</b></div><div><small>Стоимость работы</small><b>'+money(j.labor_cost)+'</b></div><div><small>Материалы всего</small><b>'+money(j.materials_cost)+'</b></div></div><h4>Описание выполненной работы</h4><p>'+esc(j.description||"Описание не добавлено.")+'</p><h4>Использованные материалы</h4>'+materials(j.materials||[])+'<h4>Фотографии</h4>'+photos(j.job_photos||[])+(flagged?'<div class="notice warning"><b>Сведения о вмешательстве третьих лиц</b><p>'+esc(j.third_party_notes||"Подробности не указаны.")+'</p><p>'+THIRD+'</p></div>':"")+'<div class="notice"><b>Условия гарантии</b><p>'+TERMS+'</p><p>'+THIRD+'</p></div><h4>История обслуживания</h4>'+((j.warranty_history||[]).length?'<ul class="history">'+j.warranty_history.map(h=>'<li><b>'+dateRu(h.created_at)+'</b> — '+esc(h.event_description)+'</li>').join("")+'</ul>':'<p class="muted">История пока пуста.</p>')+(admin?adminTools(j):"")+'</article>';}
+async function start(){if(!tg?.initData){app.innerHTML='<section class="login-card"><div class="brand-mark">24/7</div><h1>Моя Гарантия</h1><p>Откройте приложение через Telegram.</p></section>';return;}try{const d=await request("me");if(d.role==="admin")return adminPage();if(d.role==="client")return clientPage();app.innerHTML='<section class="login-card"><h1>Моя Гарантия 24/7</h1><p>'+esc(d.message||"Telegram не привязан к клиентской записи.")+'</p><p>Попросите мастера привязать ваш Telegram ID.</p></section>';}catch(e){app.innerHTML='<section class="login-card"><h1>Моя Гарантия 24/7</h1><p class="error-text">'+esc(e.message)+'</p><button class="primary" onclick="location.reload()">Повторить</button></section>';}}
+async function adminPage(){const d=await request("admin_dashboard");app.innerHTML='<header class="app-header"><div class="brand-mark">24/7</div><div><span class="eyebrow">ЛИЧНАЯ СИСТЕМА УЧЁТА</span><h1>Моя Гарантия</h1><p>Панель администратора</p></div></header><div class="stats"><div><b>'+(d.clients||[]).length+'</b><span>Клиентов</span></div><div><b>'+(d.jobs||[]).length+'</b><span>Гарантийных записей</span></div></div><section class="panel"><h2>Добавить клиента</h2><form id="clientForm" class="form-grid"><label>Ф.И.О.<input name="full_name" required></label><label>Телефон<input name="phone" required placeholder="+998..."></label><label class="wide">Telegram ID<input name="telegram_id" inputmode="numeric" placeholder="Можно добавить позже"></label><button class="primary wide">Сохранить клиента</button></form></section><section class="panel"><h2>Создать гарантийную запись</h2><form id="jobForm"><label>Клиент<select name="client_id" required><option value="">Выберите клиента</option>'+(d.clients||[]).map(c=>'<option value="'+esc(c.id)+'">'+esc(c.full_name)+' — '+esc(c.phone)+'</option>').join("")+'</select></label><label>Название работы<input name="job_title" required placeholder="Например: установка насоса"></label><label>Описание работы<textarea name="description" placeholder="Что именно было выполнено"></textarea></label><div class="form-grid"><label>Дата начала<input type="date" name="start_date" required value="'+new Date().toISOString().slice(0,10)+'"></label><label>Гарантия, месяцев<input type="number" name="warranty_months" min="0" max="120" value="12" required></label><label>Стоимость работы, сум<input type="number" name="labor_cost" min="0" value="0"></label><label>Стоимость материалов, сум<input type="number" name="materials_cost" min="0" value="0"></label></div><label>Материалы (каждая строка: название; количество; цена за единицу)<textarea name="materials" placeholder="Кабель; 10; 5000&#10;Розетка; 2; 25000"></textarea></label><label class="check"><input type="checkbox" name="third_party_interference"> Есть сведения о вмешательстве третьих лиц</label><label>Описание вмешательства<textarea name="third_party_notes"></textarea></label><div class="notice"><b>Условия гарантии</b><p>'+TERMS+'</p><p>'+THIRD+'</p></div><button class="primary">Создать гарантийную запись</button></form></section><section class="panel"><h2>Клиенты</h2><div class="client-list">'+((d.clients||[]).map(c=>'<div class="client-row"><div><b>'+esc(c.full_name)+'</b><small>'+esc(c.phone)+' · Telegram: '+esc(c.telegram_id||"не привязан")+'</small></div><button class="danger small delete-client" data-id="'+esc(c.id)+'">Удалить</button></div>').join("")||'<p class="muted">Клиентов пока нет.</p>')+'</div></section><section><div class="section-heading"><h2>Гарантийные записи</h2><span>'+(d.jobs||[]).length+' шт.</span></div>'+((d.jobs||[]).map(j=>jobCard(j,true)).join("")||'<div class="panel muted">Записей пока нет.</div>')+'</section>';
+document.getElementById("clientForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{await request("admin_create_client",{full_name:f.get("full_name"),phone:f.get("phone"),telegram_id:f.get("telegram_id")});await adminPage();}catch(x){err(x);}};
+document.getElementById("jobForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const ms=String(f.get("materials")||"").split("\n").map(x=>x.trim()).filter(Boolean).map(line=>{const p=line.split(";").map(x=>x.trim());return {material_name:p[0],quantity:Number(p[1]||1),price:Number(p[2]||0)};});try{await request("admin_create_job",{client_id:Number(f.get("client_id")),job_title:f.get("job_title"),description:f.get("description"),start_date:f.get("start_date"),warranty_months:Number(f.get("warranty_months")),labor_cost:Number(f.get("labor_cost")),materials_cost:Number(f.get("materials_cost")),materials:ms,third_party_interference:f.has("third_party_interference"),third_party_notes:f.get("third_party_notes")});await adminPage();}catch(x){err(x);}};
+document.querySelectorAll(".delete-client").forEach(b=>b.onclick=async()=>{if(!confirm("Удалить клиента, все его гарантийные записи, материалы, фотографии и историю? Это нельзя отменить."))return;try{await request("admin_delete_client",{id:Number(b.dataset.id)});await adminPage();}catch(x){err(x);}});
+document.querySelectorAll(".delete-job").forEach(b=>b.onclick=async()=>{if(!confirm("Удалить запись, материалы, фотографии и историю?"))return;try{await request("admin_delete_job",{id:Number(b.dataset.id)});await adminPage();}catch(x){err(x);}});
+document.querySelectorAll(".edit-job-form").forEach(form=>form.onsubmit=async e=>{e.preventDefault();const f=new FormData(form);try{await request("admin_update_job",{id:Number(form.dataset.id),job_title:f.get("job_title"),description:f.get("description"),start_date:f.get("start_date"),warranty_months:Number(f.get("warranty_months")),labor_cost:Number(f.get("labor_cost")),materials_cost:Number(f.get("materials_cost")),third_party_interference:f.has("third_party_interference"),third_party_notes:f.get("third_party_notes"),event_description:f.get("event_description")});await adminPage();}catch(x){err(x);}});
+document.querySelectorAll(".history-form").forEach(form=>form.onsubmit=async e=>{e.preventDefault();const f=new FormData(form);try{await request("admin_add_history",{job_id:Number(form.dataset.id),event_description:f.get("event_description")});await adminPage();}catch(x){err(x);}});
+document.querySelectorAll(".materials-form").forEach(form=>form.onsubmit=async e=>{e.preventDefault();const f=new FormData(form);const ms=String(f.get("materials")||"").split("\n").map(x=>x.trim()).filter(Boolean).map(line=>{const p=line.split(";").map(x=>x.trim());return {material_name:p[0],quantity:Number(p[1]||1),price:Number(p[2]||0)};});try{await request("admin_replace_materials",{job_id:Number(form.dataset.id),materials:ms});await adminPage();}catch(x){err(x);}});
+document.querySelectorAll("[data-photo-job]").forEach(input=>input.onchange=async()=>{const file=input.files?.[0];if(!file)return;if(file.size>5*1024*1024){alert("Максимальный размер фото — 5 МБ.");return;}try{const b64=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(",")[1]);r.onerror=reject;r.readAsDataURL(file);});await request("admin_upload_job_photo",{job_id:Number(input.dataset.photoJob),photo_type:input.dataset.photoType,content_type:file.type,base64:b64});await adminPage();}catch(x){err(x);}});}
+async function clientPage(){const d=await request("client_jobs");app.innerHTML='<header class="app-header"><div class="brand-mark">24/7</div><div><span class="eyebrow">ЛИЧНЫЙ КАБИНЕТ</span><h1>Моя Гарантия</h1><p>Здравствуйте, '+esc(d.client.full_name)+'</p></div></header><div class="notice"><b>Ваши гарантийные документы</b><p>Здесь доступны выполненные работы, материалы, стоимость, фотографии и сроки гарантии. Изменять записи может только мастер.</p></div>'+((d.jobs||[]).map(j=>jobCard(j,false)).join("")||'<div class="panel">Гарантийных записей пока нет. Обратитесь к мастеру.</div>');}
 start();
-      
