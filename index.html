@@ -7,23 +7,5 @@
   <title>Моя Гарантия 24/7</title>
   <link rel="stylesheet" href="style.css?v=3">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-</head>
-<body>
-  <main id="app">
-    <h2>Моя Гарантия 24/7</h2>
-    <p>Загрузка приложения...</p>
-  </main>
-  <script src="config.js?v=8"></script>
-  <script src="app.js?v=8"></script>
-<script>
-window.addEventListener("error", function(e) {
-  const root = document.getElementById("app");
-  if (root) root.innerHTML = '<section class="login-card"><h1>Моя Гарантия 24/7</h1><p class="error-text">Ошибка запуска: ' + String(e.message || "не удалось загрузить скрипт") + '</p><p>Обновите страницу и попробуйте ещё раз.</p></section>';
-});
-window.addEventListener("unhandledrejection", function(e) {
-  const root = document.getElementById("app");
-  if (root) root.innerHTML = '<section class="login-card"><h1>Моя Гарантия 24/7</h1><p class="error-text">Ошибка запуска: ' + String(e.reason?.message || e.reason || "ошибка приложения") + '</p></section>';
-});
-</script>
-</body>
+  </body>
 </html>
