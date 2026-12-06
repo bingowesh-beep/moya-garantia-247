@@ -1,0 +1,12 @@
+{
+  "name": "veltor-group",
+  "version": "1.0.0",
+  "private": true,
+  "description": "VELTOR GROUP warranty and work tracking web app",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}
