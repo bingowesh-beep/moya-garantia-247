@@ -5,15 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#10243a">
   <title>VELTOR — Ремонт и монтаж</title>
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
   <script>
-    window.addEventListener("error", function(e) {
+    function showAppError(title, details) {
       var root = document.getElementById("app");
-      if (root) root.innerHTML = '<section style="max-width:600px;margin:30px auto;padding:22px;background:#fff;color:#17243a;font:16px Arial;border-radius:12px"><h2>VELTOR</h2><p style="color:#b3261e">Ошибка загрузки: ' + String(e.message || e.target && e.target.src || "неизвестная ошибка") + '</p><p>Проверьте публикацию приложения.</p></section>';
+      if (!root) return;
+      root.innerHTML = '<section style="max-width:600px;margin:30px auto;padding:22px;background:#fff;color:#17243a;font:16px Arial;border-radius:12px"><h2>VELTOR</h2><p style="color:#b3261e"></p><p>Скопируйте текст ошибки и отправьте его мастеру поддержки.</p></section>';
+      var p = root.querySelector("p");
+      if (p) p.textContent = title + ": " + String(details || "неизвестная ошибка");
+    }
+    window.addEventListener("error", function(e) {
+      var details = e.message || (e.target && (e.target.src || e.target.href)) || "неизвестная ошибка";
+      if (e.filename) details += " | " + e.filename + ":" + (e.lineno || 0) + ":" + (e.colno || 0);
+      showAppError("Ошибка JavaScript", details);
     }, true);
     window.addEventListener("unhandledrejection", function(e) {
-      var root = document.getElementById("app");
-      if (root) root.innerHTML = '<section style="max-width:600px;margin:30px auto;padding:22px;background:#fff;color:#17243a;font:16px Arial;border-radius:12px"><h2>Моя Гарантия 24/7</h2><p style="color:#b3261e">Ошибка приложения: ' + String(e.reason && e.reason.message || e.reason || "ошибка запроса") + '</p></section>';
+      var reason = e.reason;
+      showAppError("Ошибка запроса", reason && (reason.stack || reason.message) || reason || "ошибка запроса");
     });
   </script>
 </head>
@@ -22,7 +30,7 @@
     <h2>Моя Гарантия 24/7</h2>
     <p>Загрузка приложения...</p>
   </main>
-  <script src="config.js?v=11"></script>
-  <script src="app.js?v=13"></script>
+  <script src="config.js?v=12"></script>
+  <script src="app.js?v=14"></script>
 </body>
 </html>
