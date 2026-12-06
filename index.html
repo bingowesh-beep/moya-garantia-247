@@ -17,6 +17,7 @@
     window.addEventListener("error", function(e) {
       var details = e.message || (e.target && (e.target.src || e.target.href)) || "неизвестная ошибка";
       if (e.filename) details += " | " + e.filename + ":" + (e.lineno || 0) + ":" + (e.colno || 0);
+      if (e.error && e.error.stack) details += " | " + e.error.stack;
       showAppError("Ошибка JavaScript", details);
     }, true);
     window.addEventListener("unhandledrejection", function(e) {
@@ -30,7 +31,7 @@
     <h2>Моя Гарантия 24/7</h2>
     <p>Загрузка приложения...</p>
   </main>
-  <script src="config.js?v=12"></script>
-  <script src="app.js?v=14"></script>
+  <script src="config.js?v=13" crossorigin="anonymous"></script>
+  <script src="app.js?v=15" crossorigin="anonymous"></script>
 </body>
 </html>
