@@ -1,0 +1,128 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Content-Type": "application/json; charset=utf-8",
+  "Cache-Control": "no-store"
+};
+const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), {status, headers:cors});
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {auth:{persistSession:false,autoRefreshToken:false}});
+const safeSelect = "*, clients(id,full_name,phone,telegram_id), materials(*), warranty_history(*), job_photos(*)";
+async function sha(s:string){const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");}
+async function legacyPhotoUrls(job:any){
+ if(!job?.share_token||!Array.isArray(job.job_photos)||!job.job_photos.length)return {};
+ try{
+  const url="https://rbspkikhbpbmwgeaptvk.supabase.co/functions/v1/moya-garantia-api?share="+encodeURIComponent(String(job.share_token));
+  const response=await fetch(url,{redirect:"follow"});
+  if(!response.ok)return {};
+  const html=await response.text();
+  const result:Record<string,string>={};
+  const pattern=/<a class="photo" href="[^"]+"[^>]*>[\s\S]*?<img[^>]*src="([^"]+)"[^>]*>[\s\S]*?<span>([\s\S]*?)<\/span>[\s\S]*?<\/a>/gi;
+  for(const match of html.matchAll(pattern)){
+   const label=match[2].replace(/&#(\\d+);/g,(_m:string,code:string)=>String.fromCodePoint(Number(code))).replace(/<[^>]*>/g,"").trim();
+   const type=label.includes("До работы")?"before":"after";
+   result[type]=match[1].replace(/&amp;/g,"&");
+  }
+  return result;
+ }catch(error){console.error("VELTOR_LEGACY_PHOTO_FALLBACK",error);return {};}
+}
+async function photos(jobs:any[]){
+ return await Promise.all((jobs||[]).map(async j=>{
+  const legacy=await legacyPhotoUrls(j);
+  j.job_photos=await Promise.all((j.job_photos||[]).map(async(p:any)=>{
+   const {data,error}=await db.storage.from("job-photos").createSignedUrl(p.file_path,3600);
+   return {...p,signed_url:(error?null:data?.signedUrl)||legacy[p.photo_type]||null};
+  }));
+  return j;
+ }));
+}
+function addDays(s:string,n:number){const [y,m,d]=s.split("-").map(Number);return new Date(Date.UTC(y,m-1,d+n)).toISOString().slice(0,10);}
+function addMonths(s:string,n:number){const [y,m,d]=s.split("-").map(Number);const t=m-1+n, yy=y+Math.floor(t/12), mm=((t%12)+12)%12;return new Date(Date.UTC(yy,mm,Math.min(d,new Date(Date.UTC(yy,mm+1,0)).getUTCDate()))).toISOString().slice(0,10);}
+async function requireAdmin(req:Request){const token=(req.headers.get("authorization")||"").replace(/^Bearer\s+/i,"");if(!token||token.length<40)return false;const {data,error}=await db.from("vg_admin_sessions").select("username").eq("token_hash",await sha(token)).gt("expires_at",new Date().toISOString()).maybeSingle();return !error&&!!data;}
+Deno.serve(async(req:Request)=>{
+ if(req.method==="OPTIONS")return new Response("ok",{headers:cors});
+ if(req.method!=="POST")return reply({ok:false,error:"Method not allowed"},405);
+ try{
+  const b=await req.json();const action=String(b.action||"");
+  if(action==="login"){
+   const {count,error:countError}=await db.from("vg_login_attempts").select("id",{count:"exact",head:true}).gt("attempted_at",new Date(Date.now()-15*60*1000).toISOString());
+   if(countError)throw countError;if((count||0)>=8)return reply({ok:false,error:"Слишком много попыток. Подождите 15 минут."},429);
+   const username=String(b.username||"").trim().toUpperCase(),password=String(b.password||"");
+   if(username!=="VELTOR"||password.length<8||password.length>128){await db.from("vg_login_attempts").insert({});return reply({ok:false,error:"Неверный логин или пароль."},401);}
+   const {data:valid,error}=await db.rpc("vg_verify_admin",{p_username:username,p_password:password});
+   if(error)throw error;if(!valid){await db.from("vg_login_attempts").insert({});return reply({ok:false,error:"Неверный логин или пароль."},401);}
+   const bytes=crypto.getRandomValues(new Uint8Array(32));const token=[...bytes].map(x=>x.toString(16).padStart(2,"0")).join("");
+   const expires=new Date(Date.now()+30*24*60*60*1000).toISOString();
+   const {error:saveError}=await db.from("vg_admin_sessions").insert({token_hash:await sha(token),username,expires_at:expires});if(saveError)throw saveError;
+   return reply({ok:true,token,expires_at:expires});
+  }
+  if(action==="client_jobs"){
+   const token=String(b.share_token||"");if(!/^[a-f0-9]{32}$/.test(token))return reply({ok:false,error:"Ссылка недействительна."},404);
+   const {data:job,error}=await db.from("jobs").select("*,clients(full_name),materials(*),warranty_history(*),job_photos(*)").eq("share_token",token).maybeSingle();
+   if(error)throw error;if(!job)return reply({ok:false,error:"Гарантийная запись не найдена."},404);
+   const [full]=await photos([job]);return reply({ok:true,client:{full_name:job.clients?.full_name||"Клиент"},jobs:[full]});
+  }
+  if(action==="logout"){const token=(req.headers.get("authorization")||"").replace(/^Bearer\s+/i,"");if(token)await db.from("vg_admin_sessions").delete().eq("token_hash",await sha(token));return reply({ok:true});}
+  if(!await requireAdmin(req))return reply({ok:false,error:"Сеанс завершён. Войдите снова."},401);
+  if(action==="me")return reply({ok:true,role:"admin",user:{username:"VELTOR"}});
+  if(action==="admin_dashboard"){
+   const [{data:clients,error:ce},{data:jobs,error:je}]=await Promise.all([db.from("clients").select("*").order("created_at",{ascending:false}),db.from("jobs").select(safeSelect).order("created_at",{ascending:false})]);
+   if(ce)throw ce;if(je)throw je;return reply({ok:true,role:"admin",clients:clients||[],jobs:await photos(jobs||[])});
+  }
+  if(action==="admin_create_client"){
+   const full_name=String(b.full_name||"").trim(),phone=String(b.phone||"").trim();if(!full_name||!phone)return reply({ok:false,error:"Укажите имя и телефон клиента."},400);
+   const {data,error}=await db.from("clients").insert({full_name,phone}).select().single();if(error)throw error;return reply({ok:true,client:data});
+  }
+  if(action==="admin_delete_client"){
+   const id=Number(b.id);if(!Number.isSafeInteger(id))return reply({ok:false,error:"Неверный ID клиента."},400);
+   const {data,error}=await db.from("clients").update({full_name:"Клиент (данные скрыты)",phone:"—",telegram_id:null}).eq("id",id).select().maybeSingle();if(error)throw error;if(!data)return reply({ok:false,error:"Клиент не найден."},404);
+   return reply({ok:true,archived:true,message:"Данные клиента скрыты. Работы и гарантии сохранены."});
+  }
+  if(action==="admin_create_job"){
+   const client_id=Number(b.client_id),job_title=String(b.job_title||"").trim(),start_date=String(b.start_date||""),days=Number(b.warranty_days);
+   if(!Number.isSafeInteger(client_id)||!job_title||!/^\d{4}-\d{2}-\d{2}$/.test(start_date)||!Number.isInteger(days)||days<1||days>3650)return reply({ok:false,error:"Проверьте клиента, название, дату и срок гарантии."},400);
+   const labor=Number(b.labor_cost||0);if(!Number.isFinite(labor)||labor<0)return reply({ok:false,error:"Некорректная стоимость работы."},400);
+   const mats=Array.isArray(b.materials)?b.materials:[];const rows=mats.map((m:any)=>({material_name:String(m.material_name||"").trim(),quantity:Number(m.quantity??1),price:Number(m.price??0)}));
+   if(rows.some((m:any)=>!m.material_name||!Number.isFinite(m.quantity)||m.quantity<0||!Number.isFinite(m.price)||m.price<0))return reply({ok:false,error:"Проверьте список материалов."},400);
+   const total=rows.reduce((s:number,m:any)=>s+m.quantity*m.price,0);
+   const payload={client_id,job_title,start_date,warranty_months:0,warranty_days:days,warranty_end:addDays(start_date,days),description:b.description?String(b.description):null,video_url:b.video_url?String(b.video_url).slice(0,2000):null,labor_cost:labor,materials_cost:total,third_party_interference:!!b.third_party_interference,third_party_notes:b.third_party_notes?String(b.third_party_notes):null,share_token:crypto.randomUUID().replaceAll("-","")};
+   const {data:job,error}=await db.from("jobs").insert(payload).select().single();if(error)throw error;
+   if(rows.length){const {error:me}=await db.from("materials").insert(rows.map((m:any)=>({...m,job_id:job.id})));if(me)throw me;}
+   await db.from("warranty_history").insert({job_id:job.id,event_description:"Создана гарантийная запись"});
+   const {data:full,error:fe}=await db.from("jobs").select(safeSelect).eq("id",job.id).single();if(fe)throw fe;const [result]=await photos([full]);return reply({ok:true,job:result});
+  }
+  if(action==="admin_update_job"){
+   const id=Number(b.id);if(!Number.isSafeInteger(id))return reply({ok:false,error:"Неверный номер работы."},400);
+   const days=Number(b.warranty_days),start=String(b.start_date||"");if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!Number.isInteger(days)||days<1||days>3650)return reply({ok:false,error:"Проверьте дату и срок гарантии."},400);
+   const labor=Number(b.labor_cost||0);if(!Number.isFinite(labor)||labor<0)return reply({ok:false,error:"Некорректная стоимость."},400);
+   const patch={job_title:String(b.job_title||"").trim(),description:b.description?String(b.description):null,video_url:b.video_url?String(b.video_url).slice(0,2000):null,start_date:start,warranty_days:days,warranty_months:0,warranty_end:addDays(start,days),labor_cost:labor,third_party_interference:!!b.third_party_interference,third_party_notes:b.third_party_notes?String(b.third_party_notes):null};
+   const {error}=await db.from("jobs").update(patch).eq("id",id);if(error)throw error;
+   if(b.event_description)await db.from("warranty_history").insert({job_id:id,event_description:String(b.event_description).slice(0,1000)});
+   return reply({ok:true});
+  }
+  if(action==="admin_add_history"){
+   const job_id=Number(b.job_id),event_description=String(b.event_description||"").trim();if(!Number.isSafeInteger(job_id)||!event_description)return reply({ok:false,error:"Укажите работу и описание события."},400);
+   const {data,error}=await db.from("warranty_history").insert({job_id,event_description}).select().single();if(error)throw error;return reply({ok:true,event:data});
+  }
+  if(action==="admin_replace_materials"){
+   const job_id=Number(b.job_id),mats=Array.isArray(b.materials)?b.materials:[];if(!Number.isSafeInteger(job_id))return reply({ok:false,error:"Неверный номер работы."},400);
+   const rows=mats.map((m:any)=>({job_id,material_name:String(m.material_name||"").trim(),quantity:Number(m.quantity??1),price:Number(m.price??0)}));
+   if(rows.some((m:any)=>!m.material_name||!Number.isFinite(m.quantity)||m.quantity<0||!Number.isFinite(m.price)||m.price<0))return reply({ok:false,error:"Проверьте материалы."},400);
+   const {error:del}=await db.from("materials").delete().eq("job_id",job_id);if(del)throw del;if(rows.length){const {error}=await db.from("materials").insert(rows);if(error)throw error;}
+   const total=rows.reduce((s:number,m:any)=>s+m.quantity*m.price,0);const {error}=await db.from("jobs").update({materials_cost:total}).eq("id",job_id);if(error)throw error;return reply({ok:true,materials_cost:total});
+  }
+  if(action==="admin_upload_job_photo"){
+   const job_id=Number(b.job_id),type=String(b.photo_type||""),ct=String(b.content_type||""),base64=String(b.base64||"");
+   if(!Number.isSafeInteger(job_id)||!["before","after"].includes(type)||!["image/jpeg","image/png","image/webp"].includes(ct)||!base64)return reply({ok:false,error:"Разрешены JPG, PNG и WEBP."},400);
+   const bin=atob(base64);if(bin.length>5*1024*1024)return reply({ok:false,error:"Фото должно быть не больше 5 МБ."},400);
+   const bytes=Uint8Array.from(bin,c=>c.charCodeAt(0));const ext=ct==="image/jpeg"?"jpg":ct==="image/png"?"png":"webp";const path=job_id+"/"+type+"/"+crypto.randomUUID()+"."+ext;
+   const {error:up}=await db.storage.from("job-photos").upload(path,bytes,{contentType:ct,upsert:false});if(up)throw up;
+   const {data,error}=await db.from("job_photos").insert({job_id,photo_type:type,file_path:path}).select().single();if(error){await db.storage.from("job-photos").remove([path]);throw error;}
+   const {data:signed}=await db.storage.from("job-photos").createSignedUrl(path,3600);return reply({ok:true,photo:{...data,signed_url:signed?.signedUrl||null}});
+  }
+  return reply({ok:false,error:"Неизвестное действие."},400);
+ }catch(e){console.error("VELTOR_API_ERROR",e);return reply({ok:false,error:"Ошибка сервера. Проверьте подключение и повторите попытку."},500);}
+});
