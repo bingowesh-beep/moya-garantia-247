@@ -119,10 +119,10 @@ Deno.serve(async(req:Request)=>{
    const [full]=await photos([job]);return reply({ok:true,client:{full_name:job.clients?.full_name||"Клиент"},jobs:[full],agreement:agreement||null});
   }
   if(action==="client_accept_agreement"){
-   const token=String(b.share_token||"");if(!/^[a-f0-9]{32}$/.test(token)||b.accept_terms!==true||b.accept_price!==true||b.accept_trip!==true)return reply({ok:false,error:"Подтвердите все обязательные условия соглашения."},400);
+   const token=String(b.share_token||"");if(!/^[a-f0-9]{32}$/.test(token)||b.accept_terms!==true||b.accept_price!==true||b.accept_trip!==true||b.accept_delivery!==true)return reply({ok:false,error:"Подтвердите все обязательные условия соглашения."},400);
    const {data:job,error:je}=await db.from("jobs").select("id").eq("share_token",token).maybeSingle();if(je)throw je;if(!job)return reply({ok:false,error:"Гарантийная запись не найдена."},404);
    const {data:agreement,error:ae}=await db.from("job_agreements").select("id").eq("job_id",job.id).maybeSingle();if(ae)throw ae;if(!agreement)return reply({ok:false,error:"Соглашение по этой работе не найдено."},404);
-   const {error:ue}=await db.from("job_agreements").update({terms_accepted:true,price_accepted:true,trip_accepted:true,accepted_at:new Date().toISOString()}).eq("id",agreement.id);if(ue)throw ue;
+   const {error:ue}=await db.from("job_agreements").update({terms_accepted:true,price_accepted:true,trip_accepted:true,delivery_accepted:true,accepted_at:new Date().toISOString()}).eq("id",agreement.id);if(ue)throw ue;
    return reply({ok:true,message:"Соглашение клиента сохранено."});
   }
   if(action==="public_create_request")return reply({ok:false,error:"Заявки доступны только зарегистрированным клиентам. Откройте чат VELTOR и используйте персональную ссылку регистрации от мастера."},403);
@@ -222,14 +222,14 @@ Deno.serve(async(req:Request)=>{
    const mats=Array.isArray(b.materials)?b.materials:[];const rows=mats.map((m:any)=>({material_name:String(m.material_name||"").trim(),quantity:Number(m.quantity??1),price:Number(m.price??0)}));
    if(rows.some((m:any)=>!m.material_name||!Number.isFinite(m.quantity)||m.quantity<0||!Number.isFinite(m.price)||m.price<0))return reply({ok:false,error:"Проверьте список материалов."},400);
    const total=rows.reduce((s:number,m:any)=>s+m.quantity*m.price,0);
-   const material_buyer=String(b.material_buyer||"client"),trip_fee=Number(b.trip_fee||0);
-   if(!["master","client"].includes(material_buyer)||!Number.isInteger(trip_fee)||trip_fee<0||trip_fee>200000||(material_buyer==="master"&&(trip_fee<100000||trip_fee>200000))||(material_buyer==="client"&&trip_fee!==0))return reply({ok:false,error:"Если материалы покупает мастер, поездка должна составлять от 100 000 до 200 000 сум. Если клиент покупает материалы самостоятельно, поездка не оплачивается."},400);
+   const material_buyer=String(b.material_buyer||"client"),trip_fee=Number(b.trip_fee||0),delivery_fee=Number(b.delivery_fee||0);
+   if(!["master","client"].includes(material_buyer)||!Number.isInteger(delivery_fee)||delivery_fee<0||!Number.isInteger(trip_fee)||trip_fee<0||trip_fee>200000||(material_buyer==="master"&&(trip_fee<100000||trip_fee>200000))||(material_buyer==="client"&&trip_fee!==0))return reply({ok:false,error:"Если материалы покупает мастер, поездка должна составлять от 100 000 до 200 000 сум. Если клиент покупает материалы самостоятельно, поездка не оплачивается."},400);
    const master_id=b.master_id?Number(b.master_id):null,days_worked=Number(b.days_worked||1);if(master_id!==null&&!Number.isSafeInteger(master_id))return reply({ok:false,error:"Неверный мастер."},400);if(!Number.isInteger(days_worked)||days_worked<1||days_worked>3650)return reply({ok:false,error:"Укажите количество рабочих дней от 1 до 3650."},400);if(master_id!==null){const {data:master,error:masterError}=await db.from("masters").select("id,is_active").eq("id",master_id).maybeSingle();if(masterError)throw masterError;if(!master||!master.is_active)return reply({ok:false,error:"Выбранный мастер не найден или неактивен."},400);}
    const payload={client_id,master_id,days_worked,job_title,start_date,warranty_months:0,warranty_days:days,warranty_end:addDays(start_date,days),description:b.description?String(b.description):null,video_url:b.video_url?String(b.video_url).slice(0,2000):null,labor_cost:labor,materials_cost:total,third_party_interference:!!b.third_party_interference,third_party_notes:b.third_party_notes?String(b.third_party_notes):null,share_token:crypto.randomUUID().replaceAll("-","")};
    const {data:job,error}=await db.from("jobs").insert(payload).select().single();if(error)throw error;
    if(rows.length){const {error:me}=await db.from("materials").insert(rows.map((m:any)=>({...m,job_id:job.id})));if(me)throw me;}
-   const agreed_total=labor+total+trip_fee;
-   const {error:agreementInsertError}=await db.from("job_agreements").insert({job_id:job.id,material_buyer,trip_fee,labor_cost:labor,materials_cost:total,agreed_total});
+   const agreed_total=labor+total+trip_fee+delivery_fee;
+   const {error:agreementInsertError}=await db.from("job_agreements").insert({job_id:job.id,material_buyer,trip_fee,delivery_fee,labor_cost:labor,materials_cost:total,agreed_total});
    if(agreementInsertError)throw agreementInsertError;
    await db.from("warranty_history").insert({job_id:job.id,event_description:"Создана гарантийная запись"});
    const {data:full,error:fe}=await db.from("jobs").select(safeSelect).eq("id",job.id).single();if(fe)throw fe;const [result]=await photos([full]);return reply({ok:true,job:result});
@@ -254,8 +254,8 @@ Deno.serve(async(req:Request)=>{
    const materialsCost=Number(b.materials_cost||0);if(!Number.isFinite(materialsCost)||materialsCost<0)return reply({ok:false,error:"Некорректная стоимость материалов."},400);
    const patch={master_id,days_worked,job_title:String(b.job_title||"").trim(),description:b.description?String(b.description):null,video_url:b.video_url?String(b.video_url).slice(0,2000):null,start_date:start,warranty_days:days,warranty_months:0,warranty_end:addDays(start,days),labor_cost:labor,materials_cost:materialsCost,third_party_interference:!!b.third_party_interference,third_party_notes:b.third_party_notes?String(b.third_party_notes):null};
    const {error}=await db.from("jobs").update(patch).eq("id",id);if(error)throw error;
-   const {data:agreement,error:agreementError}=await db.from("job_agreements").select("id,labor_cost,materials_cost,trip_fee").eq("job_id",id).maybeSingle();if(agreementError)throw agreementError;
-   if(agreement&&(Number(agreement.labor_cost)!==labor||Number(agreement.materials_cost)!==materialsCost)){const {error:agreementUpdateError}=await db.from("job_agreements").update({labor_cost:labor,materials_cost:materialsCost,agreed_total:labor+materialsCost+Number(agreement.trip_fee||0),terms_accepted:false,price_accepted:false,trip_accepted:false,accepted_at:null}).eq("id",agreement.id);if(agreementUpdateError)throw agreementUpdateError;}
+   const {data:agreement,error:agreementError}=await db.from("job_agreements").select("id,labor_cost,materials_cost,trip_fee,delivery_fee").eq("job_id",id).maybeSingle();if(agreementError)throw agreementError;
+   const deliveryFee=Number(b.delivery_fee??agreement?.delivery_fee??0);if(!Number.isInteger(deliveryFee)||deliveryFee<0)return reply({ok:false,error:"Некорректная стоимость доставки."},400);if(agreement&&(Number(agreement.labor_cost)!==labor||Number(agreement.materials_cost)!==materialsCost||Number(agreement.delivery_fee||0)!==deliveryFee)){const {error:agreementUpdateError}=await db.from("job_agreements").update({labor_cost:labor,materials_cost:materialsCost,delivery_fee:deliveryFee,agreed_total:labor+materialsCost+Number(agreement.trip_fee||0)+deliveryFee,terms_accepted:false,price_accepted:false,trip_accepted:false,delivery_accepted:false,accepted_at:null}).eq("id",agreement.id);if(agreementUpdateError)throw agreementUpdateError;}
    if(b.event_description)await db.from("warranty_history").insert({job_id:id,event_description:String(b.event_description).slice(0,1000)});
    return reply({ok:true});
   }
@@ -270,8 +270,8 @@ Deno.serve(async(req:Request)=>{
    const {error:del}=await db.from("materials").delete().eq("job_id",job_id);if(del)throw del;if(rows.length){const {error}=await db.from("materials").insert(rows);if(error)throw error;}
    const total=rows.reduce((s:number,m:any)=>s+m.quantity*m.price,0);const {error}=await db.from("jobs").update({materials_cost:total}).eq("id",job_id);if(error)throw error;
    const {data:job,error:jobError}=await db.from("jobs").select("labor_cost").eq("id",job_id).single();if(jobError)throw jobError;
-   const {data:agreement,error:agreementError}=await db.from("job_agreements").select("id,trip_fee,materials_cost").eq("job_id",job_id).maybeSingle();if(agreementError)throw agreementError;
-   if(agreement&&Number(agreement.materials_cost)!==total){const {error:updateAgreementError}=await db.from("job_agreements").update({materials_cost:total,agreed_total:Number(job.labor_cost||0)+total+Number(agreement.trip_fee||0),terms_accepted:false,price_accepted:false,trip_accepted:false,accepted_at:null}).eq("id",agreement.id);if(updateAgreementError)throw updateAgreementError;}
+   const {data:agreement,error:agreementError}=await db.from("job_agreements").select("id,trip_fee,delivery_fee,materials_cost").eq("job_id",job_id).maybeSingle();if(agreementError)throw agreementError;
+   if(agreement&&Number(agreement.materials_cost)!==total){const {error:updateAgreementError}=await db.from("job_agreements").update({materials_cost:total,agreed_total:Number(job.labor_cost||0)+total+Number(agreement.trip_fee||0)+Number(agreement.delivery_fee||0),terms_accepted:false,price_accepted:false,trip_accepted:false,delivery_accepted:false,accepted_at:null}).eq("id",agreement.id);if(updateAgreementError)throw updateAgreementError;}
    return reply({ok:true,materials_cost:total});
   }
   if(action==="admin_upload_job_photo"){
