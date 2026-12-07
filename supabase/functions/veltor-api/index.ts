@@ -191,13 +191,40 @@ Deno.serve(async(req:Request)=>{
    ]);
    if(ce)throw ce;if(je)throw je;if(age)throw age;if(me)throw me;if(re)throw re;if(qe)throw qe;
    const jobsWithAgreements=(jobs||[]).map((j:any)=>({...j,agreement:(agreements||[]).find((a:any)=>a.job_id===j.id)||null}));
-   return reply({ok:true,role:"admin",clients:clients||[],jobs:await photos(jobsWithAgreements),masters:masters||[],reviews:reviews||[],requests:requests||[]});
+   const mastersWithPrivateUrls=await Promise.all((masters||[]).map(async(m:any)=>{let photo_url=null,document_url=null;if(m.photo_path){const {data}=await db.storage.from("master-private").createSignedUrl(m.photo_path,3600);photo_url=data?.signedUrl||null;}if(m.document_path){const {data}=await db.storage.from("master-private").createSignedUrl(m.document_path,3600);document_url=data?.signedUrl||null;}return {...m,photo_url,document_url};}));
+   return reply({ok:true,role:"admin",clients:clients||[],jobs:await photos(jobsWithAgreements),masters:mastersWithPrivateUrls,reviews:reviews||[],requests:requests||[]});
   }
   if(action==="admin_create_master"){
-   const full_name=String(b.full_name||"").trim().slice(0,160),specialty=String(b.specialty||"Другое").trim().slice(0,80);
-   if(!full_name)return reply({ok:false,error:"Укажите имя и фамилию мастера."},400);
-   const {data,error}=await db.from("masters").insert({full_name,specialty,is_active:true}).select().single();
+   const full_name=String(b.full_name||"").trim().slice(0,160),phone=String(b.phone||"").trim().slice(0,40),specialty=String(b.specialty||"Другое").trim().slice(0,80);
+   if(!full_name||!phone)return reply({ok:false,error:"Укажите имя и номер телефона мастера."},400);
+   const {data,error}=await db.from("masters").insert({full_name,phone,specialty,is_active:true}).select().single();
    if(error)throw error;return reply({ok:true,master:data});
+  }
+  if(action==="admin_update_master"){
+   const id=Number(b.id),full_name=String(b.full_name||"").trim().slice(0,160),phone=String(b.phone||"").trim().slice(0,40),specialty=String(b.specialty||"Другое").trim().slice(0,80);
+   if(!Number.isSafeInteger(id)||!full_name||!phone)return reply({ok:false,error:"Проверьте имя, телефон и номер мастера."},400);
+   const {data,error}=await db.from("masters").update({full_name,phone,specialty}).eq("id",id).select().maybeSingle();
+   if(error)throw error;if(!data)return reply({ok:false,error:"Мастер не найден."},404);
+   return reply({ok:true,master:data});
+  }
+  if(action==="admin_upload_master_file"){
+   const id=Number(b.master_id),kind=String(b.kind||""),contentType=String(b.content_type||""),base64=String(b.base64||"");
+   if(!Number.isSafeInteger(id)||!["photo","document"].includes(kind)||!base64||base64.length>7_000_000)return reply({ok:false,error:"Проверьте файл мастера. Максимальный размер — 5 МБ."},400);
+   const allowed=kind==="photo"?["image/jpeg","image/png","image/webp"]:["image/jpeg","image/png","image/webp","application/pdf"];
+   if(!allowed.includes(contentType))return reply({ok:false,error:"Формат файла не поддерживается."},400);
+   const {data:master,error:masterError}=await db.from("masters").select("id,photo_path,document_path").eq("id",id).maybeSingle();
+   if(masterError)throw masterError;if(!master)return reply({ok:false,error:"Мастер не найден."},404);
+   const binary=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
+   if(binary.byteLength>5*1024*1024)return reply({ok:false,error:"Файл больше 5 МБ."},400);
+   const ext=contentType==="image/jpeg"?"jpg":contentType==="image/png"?"png":contentType==="image/webp"?"webp":"pdf";
+   const path=id+"/"+kind+"-"+crypto.randomUUID()+"."+ext;
+   const {error:uploadError}=await db.storage.from("master-private").upload(path,binary,{contentType,upsert:false});
+   if(uploadError)throw uploadError;
+   const column=kind==="photo"?"photo_path":"document_path",oldPath=master[column];
+   const {error:updateError}=await db.from("masters").update({[column]:path}).eq("id",id);
+   if(updateError){await db.storage.from("master-private").remove([path]);throw updateError;}
+   if(oldPath)await db.storage.from("master-private").remove([oldPath]);
+   return reply({ok:true,kind});
   }
   if(action==="admin_set_master_active"){
    const id=Number(b.id),is_active=!!b.is_active;
