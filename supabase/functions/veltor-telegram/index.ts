@@ -19,7 +19,7 @@ async function telegram(method: string, payload: Record<string, unknown>) {
   return data;
 }
 
-async function sendMenu(chatId: number, firstName = "") {
+async function sendMenu(chatId: number, firstName = "", userId = 0) {
   try {
     await telegram("setChatMenuButton", { menu_button: { type: "web_app", text: "VELTOR", web_app: { url: SITE_URL } } });
     await telegram("setMyName", { name: "VELTOR само занятость" });
@@ -31,8 +31,7 @@ async function sendMenu(chatId: number, firstName = "") {
     text: `Здравствуйте${greeting}!\n\nДобро пожаловать в VELTOR.\nСамозанятость · Ремонт и монтаж\nУчёт работ и гарантий.\n\nВыберите нужный раздел:`,
     reply_markup: {
       inline_keyboard: [
-        [{ text: "🔧 Открыть VELTOR", web_app: { url: SITE_URL } }],
-        [{ text: "🔐 Панель администратора", web_app: { url: SITE_URL + "?admin=1" } }],
+        [{ text: userId === 7573920899 ? "⚙️ Управление VELTOR" : "🔧 Открыть VELTOR", web_app: { url: SITE_URL + (userId === 7573920899 ? "?admin=1" : "") } }],
         [{ text: "Открыть через браузер", url: SITE_URL }],
         [{ text: "📋 Как посмотреть гарантию", callback_data: "how_warranty" }],
         [{ text: "☎️ Связаться с мастером", callback_data: "contact" }],
@@ -108,9 +107,9 @@ Deno.serve(async (req: Request) => {
     if (/^\/(start|menu)(?:@\w+)?(?:\s|$)/i.test(text)) {
       const match = text.match(/^\/start(?:@\w+)?\s+([a-f0-9]{32})$/i);
       if (match) await showWarranty(chatId, match[1].toLowerCase());
-      else await sendMenu(chatId, firstName);
+      else await sendMenu(chatId, firstName, Number(message.from?.id||0));
     } else if (/^\/(help)(?:@\w+)?$/i.test(text)) {
-      await sendMenu(chatId, firstName);
+      await sendMenu(chatId, firstName, Number(message.from?.id||0));
     } else if (/^[a-f0-9]{32}$/i.test(text)) {
       await showWarranty(chatId, text.toLowerCase());
     } else {
