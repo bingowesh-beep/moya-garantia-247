@@ -21,7 +21,15 @@ async function telegram(method: string, payload: Record<string, unknown>) {
 
 async function sendMenu(chatId: number, firstName = "", userId = 0) {
   try {
-    await telegram("setChatMenuButton", { menu_button: { type: "web_app", text: "VELTOR", web_app: { url: SITE_URL } } });
+    const isOwner = userId === 7573920899;
+    await telegram("setChatMenuButton", {
+      chat_id: chatId,
+      menu_button: {
+        type: "web_app",
+        text: isOwner ? "Войти" : "VELTOR",
+        web_app: { url: SITE_URL + (isOwner ? "?admin=1" : "") },
+      },
+    });
     await telegram("setMyName", { name: "VELTOR само занятость" });
     await telegram("setMyDescription", { description: "VELTOR — ремонт и монтаж. Просмотр персональных гарантийных документов и связь с мастером." });
   } catch (error) { console.error("BOT_PROFILE_UPDATE", error); }
