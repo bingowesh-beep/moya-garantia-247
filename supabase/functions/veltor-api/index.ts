@@ -251,8 +251,11 @@ Deno.serve(async(req:Request)=>{
    const days=Number(b.warranty_days),start=String(b.start_date||"");if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!Number.isInteger(days)||days<1||days>3650)return reply({ok:false,error:"Проверьте дату и срок гарантии."},400);
    const labor=Number(b.labor_cost||0);if(!Number.isFinite(labor)||labor<0)return reply({ok:false,error:"Некорректная стоимость."},400);
    const master_id=b.master_id?Number(b.master_id):null,days_worked=Number(b.days_worked||1);if(master_id!==null&&!Number.isSafeInteger(master_id))return reply({ok:false,error:"Неверный мастер."},400);if(!Number.isInteger(days_worked)||days_worked<1||days_worked>3650)return reply({ok:false,error:"Укажите количество рабочих дней от 1 до 3650."},400);if(master_id!==null){const {data:master,error:masterError}=await db.from("masters").select("id,is_active").eq("id",master_id).maybeSingle();if(masterError)throw masterError;if(!master||!master.is_active)return reply({ok:false,error:"Выбранный мастер не найден или неактивен."},400);}
-   const patch={master_id,days_worked,job_title:String(b.job_title||"").trim(),description:b.description?String(b.description):null,video_url:b.video_url?String(b.video_url).slice(0,2000):null,start_date:start,warranty_days:days,warranty_months:0,warranty_end:addDays(start,days),labor_cost:labor,third_party_interference:!!b.third_party_interference,third_party_notes:b.third_party_notes?String(b.third_party_notes):null};
+   const materialsCost=Number(b.materials_cost||0);if(!Number.isFinite(materialsCost)||materialsCost<0)return reply({ok:false,error:"Некорректная стоимость материалов."},400);
+   const patch={master_id,days_worked,job_title:String(b.job_title||"").trim(),description:b.description?String(b.description):null,video_url:b.video_url?String(b.video_url).slice(0,2000):null,start_date:start,warranty_days:days,warranty_months:0,warranty_end:addDays(start,days),labor_cost:labor,materials_cost:materialsCost,third_party_interference:!!b.third_party_interference,third_party_notes:b.third_party_notes?String(b.third_party_notes):null};
    const {error}=await db.from("jobs").update(patch).eq("id",id);if(error)throw error;
+   const {data:agreement,error:agreementError}=await db.from("job_agreements").select("id,labor_cost,materials_cost,trip_fee").eq("job_id",id).maybeSingle();if(agreementError)throw agreementError;
+   if(agreement&&(Number(agreement.labor_cost)!==labor||Number(agreement.materials_cost)!==materialsCost)){const {error:agreementUpdateError}=await db.from("job_agreements").update({labor_cost:labor,materials_cost:materialsCost,agreed_total:labor+materialsCost+Number(agreement.trip_fee||0),terms_accepted:false,price_accepted:false,trip_accepted:false,accepted_at:null}).eq("id",agreement.id);if(agreementUpdateError)throw agreementUpdateError;}
    if(b.event_description)await db.from("warranty_history").insert({job_id:id,event_description:String(b.event_description).slice(0,1000)});
    return reply({ok:true});
   }
@@ -265,7 +268,11 @@ Deno.serve(async(req:Request)=>{
    const rows=mats.map((m:any)=>({job_id,material_name:String(m.material_name||"").trim(),quantity:Number(m.quantity??1),price:Number(m.price??0)}));
    if(rows.some((m:any)=>!m.material_name||!Number.isFinite(m.quantity)||m.quantity<0||!Number.isFinite(m.price)||m.price<0))return reply({ok:false,error:"Проверьте материалы."},400);
    const {error:del}=await db.from("materials").delete().eq("job_id",job_id);if(del)throw del;if(rows.length){const {error}=await db.from("materials").insert(rows);if(error)throw error;}
-   const total=rows.reduce((s:number,m:any)=>s+m.quantity*m.price,0);const {error}=await db.from("jobs").update({materials_cost:total}).eq("id",job_id);if(error)throw error;return reply({ok:true,materials_cost:total});
+   const total=rows.reduce((s:number,m:any)=>s+m.quantity*m.price,0);const {error}=await db.from("jobs").update({materials_cost:total}).eq("id",job_id);if(error)throw error;
+   const {data:job,error:jobError}=await db.from("jobs").select("labor_cost").eq("id",job_id).single();if(jobError)throw jobError;
+   const {data:agreement,error:agreementError}=await db.from("job_agreements").select("id,trip_fee,materials_cost").eq("job_id",job_id).maybeSingle();if(agreementError)throw agreementError;
+   if(agreement&&Number(agreement.materials_cost)!==total){const {error:updateAgreementError}=await db.from("job_agreements").update({materials_cost:total,agreed_total:Number(job.labor_cost||0)+total+Number(agreement.trip_fee||0),terms_accepted:false,price_accepted:false,trip_accepted:false,accepted_at:null}).eq("id",agreement.id);if(updateAgreementError)throw updateAgreementError;}
+   return reply({ok:true,materials_cost:total});
   }
   if(action==="admin_upload_job_photo"){
    const job_id=Number(b.job_id),type=String(b.photo_type||""),ct=String(b.content_type||""),base64=String(b.base64||"");
