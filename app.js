@@ -5,8 +5,11 @@ function storageGet(key){try{return window.localStorage.getItem(key)||"";}catch{
 function storageSet(key,value){try{window.localStorage.setItem(key,value);}catch{}}
 function storageRemove(key){try{window.localStorage.removeItem(key);}catch{}}
 let adminToken=storageGet("vg_admin_token");
-const TERMS="Гарантия распространяется на выполненные работы и материалы, указанные в записи. Не покрывает естественный износ, неправильную эксплуатацию, внешние воздействия и неисправности, не связанные с выполненной работой. При проблеме клиент обращается к мастеру для осмотра.";
-const THIRD="Если клиент или третьи лица без согласования вмешивались в отремонтированный узел, меняли подключение, конструкцию или настройки, гарантийное обращение по затронутой части требует проверки. Если подтверждено, что неисправность вызвана таким вмешательством, гарантия на эту часть работ может быть прекращена.";
+const TERMS="Гарантия распространяется только на качество выполненных работ и действует в течение срока, указанного в гарантийной записи.";
+const MATERIALS_TERMS="Гарантия VELTOR на материалы, комплектующие и оборудование не предоставляется. VELTOR не отвечает за качество, заводские дефекты, естественный износ и неисправности материалов и оборудования. По вопросам гарантии на материалы клиент обращается к продавцу или производителю, если такая гарантия предусмотрена.";
+const EXCLUSIONS="Гарантия на выполненные работы не распространяется на естественный износ, неправильную эксплуатацию, внешние воздействия и неисправности, не связанные с выполненной работой. При возникновении проблемы клиент обращается к мастеру VELTOR для осмотра и проверки выполненной работы.";
+const THIRD="Если клиент или третьи лица без согласования вмешивались в отремонтированный узел, меняли подключение, конструкцию или настройки, гарантийное обращение по затронутой части подлежит проверке. Если подтверждено, что неисправность вызвана таким вмешательством, гарантия на эту часть работ может быть прекращена.";
+const TERMS_VERSION="veltor-work-only-v1";
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function money(v){return Number(v||0).toLocaleString("ru-RU")+" сум";}
 function dateRu(v){if(!v)return "—";const d=new Date(String(v).slice(0,10)+"T00:00:00");return isNaN(d)?"—":d.toLocaleDateString("ru-RU");}
@@ -99,6 +102,15 @@ document.querySelectorAll(".materials-form").forEach(form=>form.onsubmit=async e
 document.querySelectorAll("[data-photo-job]").forEach(input=>input.onchange=async()=>{const file=input.files?.[0];if(!file)return;if(file.size>5*1024*1024){alert("Максимальный размер фото — 5 МБ.");return;}try{const b64=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(",")[1]);r.onerror=reject;r.readAsDataURL(file);});await request("admin_upload_job_photo",{job_id:Number(input.dataset.photoJob),photo_type:input.dataset.photoType,content_type:file.type,base64:b64});await adminPage();}catch(x){err(x);}});}
 async function clientPage(shareToken){
  const d=await request("client_jobs",{share_token:shareToken});
+ const consentKey="vg_warranty_terms_"+shareToken;
+ if(storageGet(consentKey)!==TERMS_VERSION){
+  app.innerHTML='<section class="login-card terms-gate"><div class="brand-mark">V</div><span class="eyebrow">VELTOR · САМОЗАНЯТОСТЬ</span><h1>Условия гарантии</h1><p>Перед просмотром гарантийного документа, пожалуйста, ознакомьтесь с условиями.</p><div class="notice"><h3>1. Гарантия на работы</h3><p>'+esc(TERMS)+'</p><h3>2. Материалы и оборудование</h3><p>'+esc(MATERIALS_TERMS)+'</p><h3>3. Исключения</h3><p>'+esc(EXCLUSIONS)+'</p><h3>4. Вмешательство третьих лиц</h3><p>'+esc(THIRD)+'</p></div><label class="check terms-check"><input type="checkbox" id="acceptWarrantyTerms"> Я прочитал(а) и принимаю условия гарантии VELTOR.</label><div class="welcome-actions"><button type="button" class="primary" id="acceptWarrantyBtn" disabled>Принять условия и открыть гарантию</button><button type="button" class="secondary" id="declineWarrantyBtn">Не принимаю</button></div><p class="muted" id="termsMessage">Гарантийная панель откроется после принятия условий.</p></section>';
+  const check=document.getElementById("acceptWarrantyTerms"),accept=document.getElementById("acceptWarrantyBtn");
+  check?.addEventListener("change",()=>{accept.disabled=!check.checked;});
+  accept?.addEventListener("click",()=>{if(!check?.checked)return;storageSet(consentKey,TERMS_VERSION);clientPage(shareToken).catch(e=>{app.innerHTML='<section class="login-card"><h1>VELTOR</h1><p class="error-text">'+esc(e.message)+'</p></section>';});});
+  document.getElementById("declineWarrantyBtn")?.addEventListener("click",()=>{app.innerHTML='<section class="login-card"><div class="brand-mark">V</div><h1>Условия не приняты</h1><p>Без принятия условий гарантийный документ VELTOR открыть нельзя. Если у вас есть вопросы, обратитесь к мастеру.</p></section>';});
+  return;
+ }
  app.innerHTML='<header class="app-header"><div class="brand-mark">V</div><div><span class="eyebrow">VELTOR · САМОЗАНЯТОСТЬ</span><h1>Гарантийный документ</h1><p>Здравствуйте, '+esc(d.client.full_name)+'</p></div></header><div class="notice"><b>Ваши документы VELTOR</b><p>Здесь доступны выполненные работы, материалы, стоимость, фотографии, видео процесса и сроки гарантии.</p><button type="button" class="secondary print-pdf">Сохранить гарантию в PDF</button></div>'+((d.jobs||[]).map(j=>jobCard(j,false)).join("")||'<div class="panel">Гарантийных записей пока нет. Обратитесь к мастеру.</div>')+'<section class="panel no-print"><h2>Оцените работу мастера</h2><form id="reviewForm"><label>Ваша оценка<select name="rating" required><option value="">Выберите оценку</option><option value="5">★★★★★ — Отлично</option><option value="4">★★★★ — Хорошо</option><option value="3">★★★ — Нормально</option><option value="2">★★ — Плохо</option><option value="1">★ — Очень плохо</option></select></label><label>Комментарий (необязательно)<textarea name="review_text" maxlength="1200" placeholder="Ваш отзыв о выполненной работе"></textarea></label><button class="primary">Отправить отзыв</button><p class="muted" id="reviewResult">Отзыв сначала проверяется мастером, затем может появиться на странице VELTOR.</p></form></section>';
  document.getElementById("reviewForm")?.addEventListener("submit",async e=>{e.preventDefault();const f=new FormData(e.currentTarget);const b=e.currentTarget.querySelector("button");b.disabled=true;try{const r=await request("client_submit_review",{share_token:shareToken,rating:Number(f.get("rating")),review_text:f.get("review_text")});document.getElementById("reviewResult").textContent=r.message||"Спасибо за отзыв.";e.currentTarget.reset();}catch(x){document.getElementById("reviewResult").textContent=x.message||"Не удалось отправить отзыв.";}finally{b.disabled=false;}});
 }
@@ -107,4 +119,4 @@ document.addEventListener("click",e=>{if(e.target.closest(".print-pdf"))window.p
 
 // VELTOR UI update: master management and warranty delete controls.
 
-// VELTOR release cache marker 31.
+// VELTOR release cache marker 32.
