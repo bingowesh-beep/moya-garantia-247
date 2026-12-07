@@ -10,9 +10,11 @@
     function showAppError(title, details) {
       var root = document.getElementById("app");
       if (!root) return;
-      root.innerHTML = '<section style="max-width:600px;margin:30px auto;padding:22px;background:#fff;color:#17243a;font:16px Arial;border-radius:12px"><h2>МОЯ ГАРАНТИЯ</h2><p style="color:#b3261e"></p><p>Скопируйте текст ошибки и отправьте его мастеру поддержки.</p></section>';
+      root.innerHTML = '<section style="max-width:600px;margin:30px auto;padding:22px;background:#fff;color:#17243a;font:16px Arial;border-radius:12px"><h2>МОЯ ГАРАНТИЯ</h2><p style="color:#b3261e"></p><button type="button" id="reloadApp" style="padding:12px 18px;border:0;border-radius:9px;background:#1769c2;color:#fff;font-weight:bold">Обновить приложение</button></section>';
       var p = root.querySelector("p");
-      if (p) p.textContent = title + ": " + String(details || "неизвестная ошибка");
+      if (p) p.textContent = "Не удалось запустить приложение: " + String(details || title || "неизвестная ошибка");
+      var b = document.getElementById("reloadApp");
+      if (b) b.onclick = function(){ location.reload(); };
     }
     window.addEventListener("error", function(e) {
       var details = e.message || (e.target && (e.target.src || e.target.href)) || "неизвестная ошибка";
@@ -31,7 +33,7 @@
     <h2>МОЯ ГАРАНТИЯ</h2>
     <p>Загрузка приложения...</p>
   </main>
-  <script src="config.js?v=14" crossorigin="anonymous"></script>
-  <script src="app.js?v=19" crossorigin="anonymous"></script>
+  <script src="config.js?v=15"></script>
+  <script src="app.js?v=20"></script>
 </body>
 </html>
