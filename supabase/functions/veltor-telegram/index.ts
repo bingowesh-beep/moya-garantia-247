@@ -26,7 +26,7 @@ async function sendMenu(chatId: number, firstName = "", userId = 0) {
       chat_id: chatId,
       menu_button: {
         type: "web_app",
-        text: isOwner ? "Войти" : "VELTOR",
+        text: "Открыть",
         web_app: { url: SITE_URL + (isOwner ? "?admin=1" : "") },
       },
     });
@@ -36,15 +36,8 @@ async function sendMenu(chatId: number, firstName = "", userId = 0) {
   const greeting = firstName ? `, ${firstName}` : "";
   return await telegram("sendMessage", {
     chat_id: chatId,
-    text: `Здравствуйте${greeting}!\n\nДобро пожаловать в VELTOR.\nСамозанятость · Ремонт и монтаж\nУчёт работ и гарантий.\n\nВыберите нужный раздел:`,
-    reply_markup: {
-      inline_keyboard: [
-        [{ text: userId === 7573920899 ? "Войти" : "🔧 Открыть VELTOR", web_app: { url: SITE_URL + (userId === 7573920899 ? "?admin=1" : "") } }],
-        [{ text: "Открыть через браузер", url: SITE_URL }],
-        [{ text: "📋 Как посмотреть гарантию", callback_data: "how_warranty" }],
-        [{ text: "☎️ Связаться с мастером", callback_data: "contact" }],
-      ],
-    },
+    text: `Здравствуйте${greeting}!\n\nДобро пожаловать в VELTOR.\nСамозанятость · Ремонт и монтаж\nУчёт работ и гарантий.\n\nНажмите «Открыть» возле поля ввода, чтобы перейти в VELTOR.`,
+
   });
 }
 
