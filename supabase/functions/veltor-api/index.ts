@@ -271,7 +271,7 @@ Deno.serve(async(req:Request)=>{
    const total=rows.reduce((s:number,m:any)=>s+m.quantity*m.price,0);const {error}=await db.from("jobs").update({materials_cost:total}).eq("id",job_id);if(error)throw error;
    const {data:job,error:jobError}=await db.from("jobs").select("labor_cost").eq("id",job_id).single();if(jobError)throw jobError;
    const {data:agreement,error:agreementError}=await db.from("job_agreements").select("id,trip_fee,delivery_fee,materials_cost").eq("job_id",job_id).maybeSingle();if(agreementError)throw agreementError;
-   if(agreement&&Number(agreement.materials_cost)!==total){const {error:updateAgreementError}=await db.from("job_agreements").update({materials_cost:total,agreed_total:Number(job.labor_cost||0)+total+Number(agreement.trip_fee||0)+Number(agreement.delivery_fee||0),terms_accepted:false,price_accepted:false,trip_accepted:false,delivery_accepted:false,accepted_at:null}).eq("id",agreement.id);if(updateAgreementError)throw updateAgreementError;}
+   if(agreement){const {error:updateAgreementError}=await db.from("job_agreements").update({materials_cost:total,agreed_total:Number(job.labor_cost||0)+total+Number(agreement.trip_fee||0)+Number(agreement.delivery_fee||0),terms_accepted:false,price_accepted:false,trip_accepted:false,delivery_accepted:false,market_price_accepted:false,accepted_at:null}).eq("id",agreement.id);if(updateAgreementError)throw updateAgreementError;}
    return reply({ok:true,materials_cost:total});
   }
   if(action==="admin_upload_job_photo"){
