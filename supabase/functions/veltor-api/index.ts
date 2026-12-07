@@ -182,15 +182,17 @@ Deno.serve(async(req:Request)=>{
    return reply({ok:true,message:"Список гарантий отправлен в ваш Telegram."});
   }
   if(action==="admin_dashboard"){
-   const [{data:clients,error:ce},{data:jobs,error:je},{data:expenses,error:ee},{data:reviews,error:re},{data:requests,error:qe}]=await Promise.all([
+   const [{data:clients,error:ce},{data:jobs,error:je},{data:agreements,error:age},{data:expenses,error:ee},{data:reviews,error:re},{data:requests,error:qe}]=await Promise.all([
     db.from("clients").select("*").order("created_at",{ascending:false}),
     db.from("jobs").select(safeSelect).order("created_at",{ascending:false}),
+    db.from("job_agreements").select("*"),
     db.from("finance_expenses").select("*").order("spent_on",{ascending:false}).limit(200),
     db.from("job_reviews").select("*,jobs(job_title,clients(full_name))").order("created_at",{ascending:false}).limit(200),
     db.from("service_requests").select("*").order("created_at",{ascending:false}).limit(100)
    ]);
-   if(ce)throw ce;if(je)throw je;if(ee)throw ee;if(re)throw re;if(qe)throw qe;
-   return reply({ok:true,role:"admin",clients:clients||[],jobs:await photos(jobs||[]),expenses:expenses||[],reviews:reviews||[],requests:requests||[]});
+   if(ce)throw ce;if(je)throw je;if(age)throw age;if(ee)throw ee;if(re)throw re;if(qe)throw qe;
+   const jobsWithAgreements=(jobs||[]).map((j:any)=>({...j,agreement:(agreements||[]).find((a:any)=>a.job_id===j.id)||null}));
+   return reply({ok:true,role:"admin",clients:clients||[],jobs:await photos(jobsWithAgreements),expenses:expenses||[],reviews:reviews||[],requests:requests||[]});
   }
   if(action==="admin_create_client"){
    const full_name=String(b.full_name||"").trim(),phone=String(b.phone||"").trim();if(!full_name||!phone)return reply({ok:false,error:"Укажите имя и телефон клиента."},400);
