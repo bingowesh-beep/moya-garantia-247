@@ -100,7 +100,15 @@ Deno.serve(async(req:Request)=>{
    const token=String(b.share_token||"");if(!/^[a-f0-9]{32}$/.test(token))return reply({ok:false,error:"Ссылка недействительна."},404);
    const {data:job,error}=await db.from("jobs").select("*,clients(full_name),materials(*),warranty_history(*),job_photos(*)").eq("share_token",token).maybeSingle();
    if(error)throw error;if(!job)return reply({ok:false,error:"Гарантийная запись не найдена."},404);
-   const [full]=await photos([job]);return reply({ok:true,client:{full_name:job.clients?.full_name||"Клиент"},jobs:[full]});
+   const {data:agreement,error:agreementError}=await db.from("job_agreements").select("*").eq("job_id",job.id).maybeSingle();if(agreementError)throw agreementError;
+   const [full]=await photos([job]);return reply({ok:true,client:{full_name:job.clients?.full_name||"Клиент"},jobs:[full],agreement:agreement||null});
+  }
+  if(action==="client_accept_agreement"){
+   const token=String(b.share_token||"");if(!/^[a-f0-9]{32}$/.test(token)||b.accept_terms!==true||b.accept_price!==true||b.accept_trip!==true)return reply({ok:false,error:"Подтвердите все обязательные условия соглашения."},400);
+   const {data:job,error:je}=await db.from("jobs").select("id").eq("share_token",token).maybeSingle();if(je)throw je;if(!job)return reply({ok:false,error:"Гарантийная запись не найдена."},404);
+   const {data:agreement,error:ae}=await db.from("job_agreements").select("id,trip_fee").eq("job_id",job.id).maybeSingle();if(ae)throw ae;if(!agreement)return reply({ok:false,error:"Соглашение по этой работе не найдено."},404);
+   const {error:ue}=await db.from("job_agreements").update({terms_accepted:true,price_accepted:true,trip_accepted:true,accepted_at:new Date().toISOString()}).eq("id",agreement.id);if(ue)throw ue;
+   return reply({ok:true,message:"Соглашение клиента сохранено."});
   }
   if(action==="public_create_request"){
    const client_name=String(b.client_name||"").trim().slice(0,120);
@@ -200,8 +208,10 @@ Deno.serve(async(req:Request)=>{
    const mats=Array.isArray(b.materials)?b.materials:[];const rows=mats.map((m:any)=>({material_name:String(m.material_name||"").trim(),quantity:Number(m.quantity??1),price:Number(m.price??0)}));
    if(rows.some((m:any)=>!m.material_name||!Number.isFinite(m.quantity)||m.quantity<0||!Number.isFinite(m.price)||m.price<0))return reply({ok:false,error:"Проверьте список материалов."},400);
    const total=rows.reduce((s:number,m:any)=>s+m.quantity*m.price,0);
+   const material_buyer=String(b.material_buyer||"client");const trip_fee=Number(b.trip_fee||0);if(!["master","client"].includes(material_buyer)||!Number.isInteger(trip_fee)||trip_fee<0||trip_fee>200000||(material_buyer==="master"&&(trip_fee<100000||trip_fee>200000))||(material_buyer==="client"&&trip_fee!==0))return reply({ok:false,error:"Если материалы покупает мастер, поездка должна быть согласована в размере от 100 000 до 200 000 сум. При самостоятельной покупке клиентом поездка — 0 сум."},400);
    const payload={client_id,job_title,start_date,warranty_months:0,warranty_days:days,warranty_end:addDays(start_date,days),description:b.description?String(b.description):null,video_url:b.video_url?String(b.video_url).slice(0,2000):null,labor_cost:labor,materials_cost:total,third_party_interference:!!b.third_party_interference,third_party_notes:b.third_party_notes?String(b.third_party_notes):null,share_token:crypto.randomUUID().replaceAll("-","")};
    const {data:job,error}=await db.from("jobs").insert(payload).select().single();if(error)throw error;
+   const agreed_total=labor+total+trip_fee;const {error:agreementInsertError}=await db.from("job_agreements").insert({job_id:job.id,material_buyer,trip_fee,labor_cost:labor,materials_cost:total,agreed_total});if(agreementInsertError)throw agreementInsertError;
    if(rows.length){const {error:me}=await db.from("materials").insert(rows.map((m:any)=>({...m,job_id:job.id})));if(me)throw me;}
    await db.from("warranty_history").insert({job_id:job.id,event_description:"Создана гарантийная запись"});
    const {data:full,error:fe}=await db.from("jobs").select(safeSelect).eq("id",job.id).single();if(fe)throw fe;const [result]=await photos([full]);return reply({ok:true,job:result});
