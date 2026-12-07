@@ -39,7 +39,7 @@ async function sendMenu(chatId: number, firstName = "", userId = 0) {
     text: `Здравствуйте${greeting}!\n\nДобро пожаловать в VELTOR.\nСамозанятость · Ремонт и монтаж\nУчёт работ и гарантий.\n\nВыберите нужный раздел:`,
     reply_markup: {
       inline_keyboard: [
-        [{ text: userId === 7573920899 ? "⚙️ Управление VELTOR" : "🔧 Открыть VELTOR", web_app: { url: SITE_URL + (userId === 7573920899 ? "?admin=1" : "") } }],
+        [{ text: userId === 7573920899 ? "Войти" : "🔧 Открыть VELTOR", web_app: { url: SITE_URL + (userId === 7573920899 ? "?admin=1" : "") } }],
         [{ text: "Открыть через браузер", url: SITE_URL }],
         [{ text: "📋 Как посмотреть гарантию", callback_data: "how_warranty" }],
         [{ text: "☎️ Связаться с мастером", callback_data: "contact" }],
