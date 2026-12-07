@@ -37,13 +37,16 @@ function loginPage(message=""){app.innerHTML='<section class="login-card"><div c
 async function start(){const share=new URLSearchParams(location.search).get("share");if(share){try{return await clientPage(share);}catch(e){app.innerHTML='<section class="login-card"><h1>VELTOR</h1><p class="error-text">'+esc(e.message)+'</p></section>';return;}}if(!adminToken)return loginPage();try{await request("me");await adminPage();}catch(e){adminToken="";storageRemove("vg_admin_token");loginPage("Сеанс завершён. Войдите снова.");}}
 function csvCell(v){return '"'+String(v??"").replace(/"/g,'""')+'"';}
 function exportExcel(d){
- const headers=["Клиент","Телефон","Telegram ID","№ записи","Название работы","Описание работы","Дата начала","Гарантия до","Срок гарантии","Стоимость работы, сум","Материалы","Количество материалов","Материалы всего, сум","Третьи лица вмешивались","Описание вмешательства","Условия гарантии"];
+ const headers=["Клиент","Телефон","Telegram ID","№ записи","Название работы","Описание работы","Дата начала","Гарантия до","Срок гарантии","Список работ / точек","Количество работ / точек","Стоимость работ, сум","Материалы","Количество материалов","Материалы всего, сум","Третьи лица вмешивались","Описание вмешательства","Условия гарантии"];
  const rows=[headers];
  (d.jobs||[]).forEach(j=>{
   const ms=j.materials||[];
   const materialText=ms.map(m=>[m.material_name,m.quantity,m.price,Number(m.quantity||0)*Number(m.price||0)].join(" / ")).join("; ");
   const qty=ms.reduce((n,m)=>n+Number(m.quantity||0),0);
-  rows.push([j.clients?.full_name,j.clients?.phone,j.clients?.telegram_id,j.id,j.job_title,j.description,j.start_date,j.warranty_end,warrantyLabel(j),j.labor_cost,materialText,qty,j.materials_cost,j.third_party_interference?"Да":"Нет",j.third_party_notes,TERMS+" "+THIRD]);
+  const works=(j.labor_items||[]).filter(x=>!x.is_deleted);
+  const workText=works.map(x=>[x.work_name,x.quantity,x.unit_price,Number(x.quantity||0)*Number(x.unit_price||0)].join(" / ")).join("; ");
+  const workQty=works.reduce((n,x)=>n+Number(x.quantity||0),0);
+  rows.push([j.clients?.full_name,j.clients?.phone,j.clients?.telegram_id,j.id,j.job_title,j.description,j.start_date,j.warranty_end,warrantyLabel(j),workText,workQty,j.labor_cost,materialText,qty,j.materials_cost,j.third_party_interference?"Да":"Нет",j.third_party_notes,TERMS+" "+THIRD]);
  });
  (d.clients||[]).filter(c=>!(d.jobs||[]).some(j=>String(j.clients?.id)===String(c.id))).forEach(c=>rows.push([c.full_name,c.phone,c.telegram_id,"","","","","","","","","","","","",""]));
  const csv="\uFEFF"+rows.map(row=>row.map(csvCell).join(";")).join("\r\n");
