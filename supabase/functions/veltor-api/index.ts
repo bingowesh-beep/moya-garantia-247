@@ -110,6 +110,13 @@ Deno.serve(async(req:Request)=>{
    if(!client_name||!service_type||description.length<5)return reply({ok:false,error:"Укажите имя, услугу и описание заявки."},400);
    const {data,error}=await db.from("service_requests").insert({client_name,phone:"Не указан",address,service_type,description,status:"new"}).select("id,created_at").single();
    if(error)throw error;
+   const botToken=Deno.env.get("TELEGRAM_BOT_TOKEN")||"";
+   if(botToken){
+    try{
+     const notice="📩 Новая заявка VELTOR №"+data.id+"\nИмя: "+client_name+"\nУслуга: "+service_type+"\nАдрес: "+(address||"не указан")+"\nОписание: "+description;
+     await fetch("https://api.telegram.org/bot"+botToken+"/sendMessage",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({chat_id:7573920899,text:notice})});
+    }catch(notifyError){console.error("VELTOR_REQUEST_NOTIFICATION",notifyError);}
+   }
    return reply({ok:true,request_id:data.id,message:"Заявка отправлена. Мастер свяжется с вами."});
   }
   if(action==="public_reviews"){
