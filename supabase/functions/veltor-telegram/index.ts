@@ -21,17 +21,18 @@ async function telegram(method: string, payload: Record<string, unknown>) {
 
 async function sendMenu(chatId: number, firstName = "") {
   try {
-    await telegram("setChatMenuButton", { menu_button: { type: "web_app", text: "МОЯ ГАРАНТИЯ", web_app: { url: SITE_URL } } });
-    await telegram("setMyName", { name: "Моя гарантия" });
-    await telegram("setMyDescription", { description: "Учёт выполненных работ и гарантий. Просмотр персональной гарантийной записи." });
+    await telegram("setChatMenuButton", { menu_button: { type: "web_app", text: "VELTOR", web_app: { url: SITE_URL } } });
+    await telegram("setMyName", { name: "VELTOR само занятость" });
+    await telegram("setMyDescription", { description: "VELTOR — ремонт и монтаж. Просмотр персональных гарантийных документов и связь с мастером." });
   } catch (error) { console.error("BOT_PROFILE_UPDATE", error); }
   const greeting = firstName ? `, ${firstName}` : "";
   return await telegram("sendMessage", {
     chat_id: chatId,
-    text: `Здравствуйте${greeting}!\n\nДобро пожаловать в МОЯ ГАРАНТИЯ.\nСамозанятость · Ремонт и монтаж\nУчёт работ и гарантий.\n\nВыберите нужный раздел:`,
+    text: `Здравствуйте${greeting}!\n\nДобро пожаловать в VELTOR.\nСамозанятость · Ремонт и монтаж\nУчёт работ и гарантий.\n\nВыберите нужный раздел:`,
     reply_markup: {
       inline_keyboard: [
-        [{ text: "🔧 Открыть МОЯ ГАРАНТИЯ в Telegram", web_app: { url: SITE_URL } }],
+        [{ text: "🔧 Открыть VELTOR", web_app: { url: SITE_URL } }],
+        [{ text: "🔐 Панель администратора", web_app: { url: SITE_URL + "?admin=1" } }],
         [{ text: "Открыть через браузер", url: SITE_URL }],
         [{ text: "📋 Как посмотреть гарантию", callback_data: "how_warranty" }],
         [{ text: "☎️ Связаться с мастером", callback_data: "contact" }],
@@ -57,7 +58,7 @@ async function showWarranty(chatId: number, token: string) {
   );
   const history = (job.warranty_history ?? []).map((h: any) => `• ${String(h.created_at ?? "").slice(0, 10)} — ${h.event_description}`);
   const text = [
-    "📋 ГАРАНТИЙНАЯ ЗАПИСЬ МОЯ ГАРАНТИЯ",
+    "📋 ГАРАНТИЙНАЯ ЗАПИСЬ VELTOR",
     `Работа: ${job.job_title}`,
     `Дата начала: ${job.start_date ?? "—"}`,
     `Гарантия до: ${job.warranty_end ?? "—"}`,
@@ -113,11 +114,11 @@ Deno.serve(async (req: Request) => {
     } else if (/^[a-f0-9]{32}$/i.test(text)) {
       await showWarranty(chatId, text.toLowerCase());
     } else {
-      await telegram("sendMessage", { chat_id: chatId, text: "Используйте /start для главного меню МОЯ ГАРАНТИЯ или отправьте персональный код гарантии." });
+      await telegram("sendMessage", { chat_id: chatId, text: "Используйте /start для главного меню VELTOR или отправьте персональный код гарантии." });
     }
     return new Response(JSON.stringify({ ok: true }), { headers: cors });
   } catch (error) {
-    console.error("МОЯ ГАРАНТИЯ_TELEGRAM_ERROR", error);
+    console.error("VELTOR_TELEGRAM_ERROR", error);
     return new Response(JSON.stringify({ ok: false }), { status: 200, headers: cors });
   }
 });
