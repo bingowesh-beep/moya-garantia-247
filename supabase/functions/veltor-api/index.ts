@@ -102,12 +102,80 @@ Deno.serve(async(req:Request)=>{
    if(error)throw error;if(!job)return reply({ok:false,error:"Гарантийная запись не найдена."},404);
    const [full]=await photos([job]);return reply({ok:true,client:{full_name:job.clients?.full_name||"Клиент"},jobs:[full]});
   }
+  if(action==="public_create_request"){
+   const client_name=String(b.client_name||"").trim().slice(0,120);
+   const address=String(b.address||"").trim().slice(0,300);
+   const service_type=String(b.service_type||"").trim().slice(0,100);
+   const description=String(b.description||"").trim().slice(0,2000);
+   if(!client_name||!service_type||description.length<5)return reply({ok:false,error:"Укажите имя, услугу и описание заявки."},400);
+   const {data,error}=await db.from("service_requests").insert({client_name,phone:"Не указан",address,service_type,description,status:"new"}).select("id,created_at").single();
+   if(error)throw error;
+   return reply({ok:true,request_id:data.id,message:"Заявка отправлена. Мастер свяжется с вами."});
+  }
+  if(action==="public_reviews"){
+   const {data,error}=await db.from("job_reviews").select("id,rating,review_text,created_at,jobs(job_title,clients(full_name))").eq("status","approved").order("created_at",{ascending:false}).limit(20);
+   if(error)throw error;
+   return reply({ok:true,reviews:data||[]});
+  }
+  if(action==="client_submit_review"){
+   const token=String(b.share_token||"");
+   const rating=Number(b.rating);
+   const review_text=String(b.review_text||"").trim().slice(0,1200);
+   if(!/^[a-f0-9]{32}$/.test(token)||!Number.isInteger(rating)||rating<1||rating>5)return reply({ok:false,error:"Проверьте ссылку и оценку."},400);
+   const {data:job,error:je}=await db.from("jobs").select("id").eq("share_token",token).maybeSingle();
+   if(je)throw je;if(!job)return reply({ok:false,error:"Гарантийная запись не найдена."},404);
+   const {data,error}=await db.from("job_reviews").insert({job_id:job.id,rating,review_text,status:"pending"}).select("id").single();
+   if(error?.code==="23505")return reply({ok:false,error:"Отзыв по этой работе уже отправлен."},409);
+   if(error)throw error;
+   return reply({ok:true,message:"Спасибо! Отзыв отправлен на проверку."});
+  }
   if(action==="logout"){const token=(req.headers.get("authorization")||"").replace(/^Bearer\s+/i,"");if(token)await db.from("vg_admin_sessions").delete().eq("token_hash",await sha(token));return reply({ok:true});}
   if(!await requireAdmin(req))return reply({ok:false,error:"Сеанс завершён. Войдите снова."},401);
   if(action==="me")return reply({ok:true,role:"admin",user:{username:"VELTOR"}});
+  if(action==="admin_add_expense"){
+   const amount=Number(b.amount),category=String(b.category||"").trim().slice(0,80),description=String(b.description||"").trim().slice(0,1000);
+   const spent_on=String(b.spent_on||new Date().toISOString().slice(0,10)),job_id=b.job_id?Number(b.job_id):null;
+   if(!Number.isFinite(amount)||amount<=0||!category||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(spent_on)||(job_id!==null&&!Number.isSafeInteger(job_id)))return reply({ok:false,error:"Проверьте сумму, категорию и дату расхода."},400);
+   const {data,error}=await db.from("finance_expenses").insert({amount,category,description,spent_on,job_id}).select().single();
+   if(error)throw error;return reply({ok:true,expense:data});
+  }
+  if(action==="admin_delete_expense"){
+   const id=Number(b.id);if(!Number.isSafeInteger(id))return reply({ok:false,error:"Неверный номер расхода."},400);
+   const {error}=await db.from("finance_expenses").delete().eq("id",id);if(error)throw error;return reply({ok:true});
+  }
+  if(action==="admin_update_request_status"){
+   const id=Number(b.id),status=String(b.status||"");
+   if(!Number.isSafeInteger(id)||!["new","in_progress","completed","cancelled"].includes(status))return reply({ok:false,error:"Неверный статус заявки."},400);
+   const {error}=await db.from("service_requests").update({status}).eq("id",id);if(error)throw error;return reply({ok:true});
+  }
+  if(action==="admin_moderate_review"){
+   const id=Number(b.id),status=String(b.status||"");
+   if(!Number.isSafeInteger(id)||!["approved","hidden"].includes(status))return reply({ok:false,error:"Неверное действие с отзывом."},400);
+   const {error}=await db.from("job_reviews").update({status}).eq("id",id);if(error)throw error;return reply({ok:true});
+  }
+  if(action==="admin_send_warranty_reminders"){
+   const today=new Date().toISOString().slice(0,10),until=addDays(today,30);
+   const {data,error}=await db.from("jobs").select("id,job_title,warranty_end,clients(full_name)").gte("warranty_end",today).lte("warranty_end",until).order("warranty_end",{ascending:true});
+   if(error)throw error;
+   if(!data?.length)return reply({ok:true,message:"В ближайшие 30 дней гарантий не заканчивается."});
+   const botToken=Deno.env.get("TELEGRAM_BOT_TOKEN")||"";
+   if(!botToken)return reply({ok:false,error:"Уведомления Telegram пока не настроены."},503);
+   const lines=data.slice(0,35).map((j:any)=>"• "+(j.clients?.full_name||"Клиент")+" — "+j.job_title+" — до "+j.warranty_end);
+   const msg="🛡 VELTOR — гарантии, заканчивающиеся в ближайшие 30 дней\n\n"+lines.join("\n");
+   const response=await fetch("https://api.telegram.org/bot"+botToken+"/sendMessage",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({chat_id:7573920899,text:msg})});
+   const result=await response.json();if(!response.ok||!result.ok)throw new Error("Не удалось отправить сообщение в Telegram");
+   return reply({ok:true,message:"Список гарантий отправлен в ваш Telegram."});
+  }
   if(action==="admin_dashboard"){
-   const [{data:clients,error:ce},{data:jobs,error:je}]=await Promise.all([db.from("clients").select("*").order("created_at",{ascending:false}),db.from("jobs").select(safeSelect).order("created_at",{ascending:false})]);
-   if(ce)throw ce;if(je)throw je;return reply({ok:true,role:"admin",clients:clients||[],jobs:await photos(jobs||[])});
+   const [{data:clients,error:ce},{data:jobs,error:je},{data:expenses,error:ee},{data:reviews,error:re},{data:requests,error:qe}]=await Promise.all([
+    db.from("clients").select("*").order("created_at",{ascending:false}),
+    db.from("jobs").select(safeSelect).order("created_at",{ascending:false}),
+    db.from("finance_expenses").select("*").order("spent_on",{ascending:false}).limit(200),
+    db.from("job_reviews").select("*,jobs(job_title,clients(full_name))").order("created_at",{ascending:false}).limit(200),
+    db.from("service_requests").select("*").order("created_at",{ascending:false}).limit(100)
+   ]);
+   if(ce)throw ce;if(je)throw je;if(ee)throw ee;if(re)throw re;if(qe)throw qe;
+   return reply({ok:true,role:"admin",clients:clients||[],jobs:await photos(jobs||[]),expenses:expenses||[],reviews:reviews||[],requests:requests||[]});
   }
   if(action==="admin_create_client"){
    const full_name=String(b.full_name||"").trim(),phone=String(b.phone||"").trim();if(!full_name||!phone)return reply({ok:false,error:"Укажите имя и телефон клиента."},400);
