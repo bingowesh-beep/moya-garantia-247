@@ -41,12 +41,49 @@ async function photos(jobs:any[]){
 }
 function addDays(s:string,n:number){const [y,m,d]=s.split("-").map(Number);return new Date(Date.UTC(y,m-1,d+n)).toISOString().slice(0,10);}
 function addMonths(s:string,n:number){const [y,m,d]=s.split("-").map(Number);const t=m-1+n, yy=y+Math.floor(t/12), mm=((t%12)+12)%12;return new Date(Date.UTC(yy,mm,Math.min(d,new Date(Date.UTC(yy,mm+1,0)).getUTCDate()))).toISOString().slice(0,10);}
+
+async function hmacSha256(key:Uint8Array,message:string){
+ const cryptoKey=await crypto.subtle.importKey("raw",key,{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ return new Uint8Array(await crypto.subtle.sign("HMAC",cryptoKey,new TextEncoder().encode(message)));
+}
+async function verifyTelegramAdminInitData(raw:string){
+ const botToken=Deno.env.get("TELEGRAM_BOT_TOKEN")||"";
+ if(!botToken||!raw||raw.length>8192)return false;
+ const params=new URLSearchParams(raw);
+ const received=params.get("hash")||"";
+ if(!/^[a-f0-9]{64}$/i.test(received))return false;
+ params.delete("hash");
+ const pairs=[...params.entries()].sort(([a],[b])=>a.localeCompare(b));
+ const check=pairs.map(([k,v])=>k+"="+v).join("\n");
+ const secret=await hmacSha256(new TextEncoder().encode("WebAppData"),botToken);
+ const digest=await hmacSha256(secret,check);
+ const actual=[...digest].map(x=>x.toString(16).padStart(2,"0")).join("");
+ let diff=0;for(let i=0;i<64;i++)diff|=actual.charCodeAt(i)^received.toLowerCase().charCodeAt(i);
+ if(diff!==0)return false;
+ const authDate=Number(params.get("auth_date")||0);
+ if(!Number.isFinite(authDate)||Math.abs(Date.now()/1000-authDate)>86400)return false;
+ let user:any;try{user=JSON.parse(params.get("user")||"{}");}catch{return false;}
+ return String(user.id||"")==="7573920899";
+}
+async function createAdminSession(){
+ const bytes=crypto.getRandomValues(new Uint8Array(32));
+ const token=[...bytes].map(x=>x.toString(16).padStart(2,"0")).join("");
+ const expires=new Date(Date.now()+30*24*60*60*1000).toISOString();
+ const {error}=await db.from("vg_admin_sessions").insert({token_hash:await sha(token),username:"VELTOR",expires_at:expires});
+ if(error)throw error;
+ return {ok:true,token,expires_at:expires};
+}
+
 async function requireAdmin(req:Request){const token=(req.headers.get("authorization")||"").replace(/^Bearer\s+/i,"");if(!token||token.length<40)return false;const {data,error}=await db.from("vg_admin_sessions").select("username").eq("token_hash",await sha(token)).gt("expires_at",new Date().toISOString()).maybeSingle();return !error&&!!data;}
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:cors});
  if(req.method!=="POST")return reply({ok:false,error:"Method not allowed"},405);
  try{
   const b=await req.json();const action=String(b.action||"");
+  if(action==="telegram_admin_login"){
+   if(!await verifyTelegramAdminInitData(String(b.init_data||"")))return reply({ok:false,error:"Этот Telegram-аккаунт не имеет доступа."},403);
+   return reply(await createAdminSession());
+  }
   if(action==="login"){
    const {count,error:countError}=await db.from("vg_login_attempts").select("id",{count:"exact",head:true}).gt("attempted_at",new Date(Date.now()-15*60*1000).toISOString());
    if(countError)throw countError;if((count||0)>=8)return reply({ok:false,error:"Слишком много попыток. Подождите 15 минут."},429);
