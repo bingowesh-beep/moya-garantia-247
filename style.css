@@ -21,3 +21,25 @@
 .welcome-services span{font-size:11px;color:#6b7a8e}
 .welcome-foot{margin:0;padding:15px 30px;background:#f7f9fb;color:#718091;font-size:11px;text-align:center}
 @media(max-width:650px){.welcome-brand{min-height:130px;padding:23px}.welcome-copy{padding:23px}.welcome-services{grid-template-columns:repeat(2,minmax(0,1fr));padding:5px 23px 22px}.welcome-actions{display:grid}.welcome-actions button{width:100%}.welcome-foot{padding:14px 20px}}
+
+/* VELTOR master directory — administrator-only personal records */
+.master-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:14px 0}
+.master-card{border:1px solid var(--line);border-radius:14px;padding:15px;background:#fbfcfe;min-width:0}
+.master-card-head{display:flex;gap:13px;align-items:center;margin-bottom:13px}
+.master-photo{width:88px;height:88px;object-fit:cover;border-radius:13px;border:1px solid var(--line);display:block}
+.master-photo-empty{display:grid;place-items:center;text-align:center;background:#edf2f7;color:var(--muted);font-size:12px}
+.master-card-title{display:flex;flex-direction:column;gap:4px;min-width:0;overflow-wrap:anywhere}
+.master-card-title>b{font-size:16px}
+.master-card-title>small,.master-history small{font-size:12px;color:var(--muted)}
+.master-phone{font-weight:700;color:var(--blue);text-decoration:none}
+.master-edit-form{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:12px 0}
+.master-edit-form label{display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:700}
+.master-edit-form label:nth-child(3),.master-edit-form button{grid-column:1/-1}
+.master-upload-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:12px 0}
+.master-upload-grid label{font-size:12px;font-weight:700;display:flex;flex-direction:column;gap:6px}
+.master-upload-grid input{font-size:11px;max-width:100%}
+.master-history{border-top:1px solid var(--line);padding-top:10px;margin:10px 0;font-size:13px}
+.master-history ul{margin:7px 0;padding-left:18px;font-size:12px;color:var(--muted)}
+.master-history li{margin:4px 0}
+.master-create-form{border-top:1px solid var(--line);padding-top:16px;margin-top:18px}
+@media(max-width:650px){.master-grid{grid-template-columns:1fr}.master-edit-form{grid-template-columns:1fr}.master-edit-form label,.master-edit-form button{grid-column:1}.master-upload-grid{grid-template-columns:1fr 1fr}}
