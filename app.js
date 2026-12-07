@@ -1,4 +1,5 @@
 const app=document.getElementById("app");
+try{const tg=window.Telegram?.WebApp;if(tg){tg.ready();tg.expand();document.documentElement.classList.add("telegram-webapp");}}catch(e){console.warn("Telegram WebApp init:",e);}
 const API=window.APP_CONFIG?.API_URL||"";
 function storageGet(key){try{return window.localStorage.getItem(key)||"";}catch{return "";}}
 function storageSet(key,value){try{window.localStorage.setItem(key,value);}catch{}}
