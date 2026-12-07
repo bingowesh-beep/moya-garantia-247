@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#10243a">
   <title>МОЯ ГАРАНТИЯ — Самозанятость · Ремонт и монтаж</title>
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="style.css?v=9">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script>
     function showAppError(title, details) {
@@ -18,11 +18,20 @@
       if (b) b.onclick = function(){ location.reload(); };
     }
     window.addEventListener("error", function(e) {
-      var details = e.message || (e.target && (e.target.src || e.target.href)) || "неизвестная ошибка";
+      var target = e.target;
+      if (target && (target.tagName === "SCRIPT" || target.tagName === "LINK")) {
+        console.warn("Не загрузился дополнительный ресурс:", target.src || target.href || "");
+        return;
+      }
+      if (e.message === "Script error." && !e.error) {
+        console.warn("Скрытая ошибка внешнего скрипта; продолжаем запуск приложения.");
+        return;
+      }
+      var details = e.message || "Неизвестная ошибка JavaScript";
       if (e.filename) details += " | " + e.filename + ":" + (e.lineno || 0) + ":" + (e.colno || 0);
       if (e.error && e.error.stack) details += " | " + e.error.stack;
       showAppError("Ошибка JavaScript", details);
-    }, true);
+    });
     window.addEventListener("unhandledrejection", function(e) {
       var reason = e.reason;
       showAppError("Ошибка запроса", reason && (reason.stack || reason.message) || reason || "ошибка запроса");
@@ -34,7 +43,7 @@
     <h2>МОЯ ГАРАНТИЯ</h2>
     <p>Загрузка приложения...</p>
   </main>
-  <script src="config.js?v=16"></script>
-  <script src="app.js?v=21"></script>
+  <script src="config.js?v=17"></script>
+  <script src="app.js?v=22"></script>
 </body>
 </html>
