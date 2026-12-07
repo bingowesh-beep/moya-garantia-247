@@ -106,3 +106,5 @@ start();
 document.addEventListener("click",e=>{if(e.target.closest(".print-pdf"))window.print();});
 
 // VELTOR UI update: master management and warranty delete controls.
+
+// VELTOR release cache marker 31.
