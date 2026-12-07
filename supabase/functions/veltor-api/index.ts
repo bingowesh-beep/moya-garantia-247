@@ -10,7 +10,7 @@ const cors = {
 };
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), {status, headers:cors});
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {auth:{persistSession:false,autoRefreshToken:false}});
-const safeSelect = "*, clients(id,full_name,phone,telegram_id), materials(*), warranty_history(*), job_photos(*)";
+const safeSelect = "*, clients(id,full_name,phone,telegram_id), masters(id,full_name,specialty), materials(*), warranty_history(*), job_photos(*)";
 async function sha(s:string){const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");}
 async function legacyPhotoUrls(job:any){
  if(!job?.share_token||!Array.isArray(job.job_photos)||!job.job_photos.length)return {};
@@ -96,9 +96,24 @@ Deno.serve(async(req:Request)=>{
    const {error:saveError}=await db.from("vg_admin_sessions").insert({token_hash:await sha(token),username,expires_at:expires});if(saveError)throw saveError;
    return reply({ok:true,token,expires_at:expires});
   }
+  if(action==="admin_create_client_invite"){
+   if(!await requireAdmin(req))return reply({ok:false,error:"Сеанс завершён. Войдите снова."},401);
+   const clientId=Number(b.client_id);
+   if(!Number.isSafeInteger(clientId))return reply({ok:false,error:"Неверный клиент."},400);
+   const {data:client,error:ce}=await db.from("clients").select("id,full_name,telegram_id").eq("id",clientId).maybeSingle();
+   if(ce)throw ce;if(!client)return reply({ok:false,error:"Клиент не найден."},404);
+   if(client.telegram_id)return reply({ok:false,error:"Telegram этого клиента уже привязан."},409);
+   const token=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,"0")).join("");
+   const {error}=await db.from("client_invites").insert({client_id:clientId,invite_token:token});
+   if(error)throw error;
+   let username="MoyaGarantia247Bot";
+   const botToken=Deno.env.get("TELEGRAM_BOT_TOKEN")||"";
+   if(botToken){try{const me=await fetch("https://api.telegram.org/bot"+botToken+"/getMe");const payload=await me.json();if(payload.ok&&payload.result?.username)username=payload.result.username;}catch(e){console.error("VELTOR_BOT_USERNAME",e);}}
+   return reply({ok:true,client_name:client.full_name,invite_link:"https://t.me/"+username+"?start=link_"+token,expires_in_days:7});
+  }
   if(action==="client_jobs"){
    const token=String(b.share_token||"");if(!/^[a-f0-9]{32}$/.test(token))return reply({ok:false,error:"Ссылка недействительна."},404);
-   const {data:job,error}=await db.from("jobs").select("*,clients(full_name),materials(*),warranty_history(*),job_photos(*)").eq("share_token",token).maybeSingle();
+   const {data:job,error}=await db.from("jobs").select("*,clients(full_name),masters(id,full_name,specialty),materials(*),warranty_history(*),job_photos(*)").eq("share_token",token).maybeSingle();
    if(error)throw error;if(!job)return reply({ok:false,error:"Гарантийная запись не найдена."},404);
    const {data:agreement,error:agreementError}=await db.from("job_agreements").select("*").eq("job_id",job.id).maybeSingle();if(agreementError)throw agreementError;
    const [full]=await photos([job]);return reply({ok:true,client:{full_name:job.clients?.full_name||"Клиент"},jobs:[full],agreement:agreement||null});
@@ -106,27 +121,11 @@ Deno.serve(async(req:Request)=>{
   if(action==="client_accept_agreement"){
    const token=String(b.share_token||"");if(!/^[a-f0-9]{32}$/.test(token)||b.accept_terms!==true||b.accept_price!==true||b.accept_trip!==true)return reply({ok:false,error:"Подтвердите все обязательные условия соглашения."},400);
    const {data:job,error:je}=await db.from("jobs").select("id").eq("share_token",token).maybeSingle();if(je)throw je;if(!job)return reply({ok:false,error:"Гарантийная запись не найдена."},404);
-   const {data:agreement,error:ae}=await db.from("job_agreements").select("id,trip_fee").eq("job_id",job.id).maybeSingle();if(ae)throw ae;if(!agreement)return reply({ok:false,error:"Соглашение по этой работе не найдено."},404);
+   const {data:agreement,error:ae}=await db.from("job_agreements").select("id").eq("job_id",job.id).maybeSingle();if(ae)throw ae;if(!agreement)return reply({ok:false,error:"Соглашение по этой работе не найдено."},404);
    const {error:ue}=await db.from("job_agreements").update({terms_accepted:true,price_accepted:true,trip_accepted:true,accepted_at:new Date().toISOString()}).eq("id",agreement.id);if(ue)throw ue;
    return reply({ok:true,message:"Соглашение клиента сохранено."});
   }
-  if(action==="public_create_request"){
-   const client_name=String(b.client_name||"").trim().slice(0,120);
-   const address=String(b.address||"").trim().slice(0,300);
-   const service_type=String(b.service_type||"").trim().slice(0,100);
-   const description=String(b.description||"").trim().slice(0,2000);
-   if(!client_name||!service_type||description.length<5)return reply({ok:false,error:"Укажите имя, услугу и описание заявки."},400);
-   const {data,error}=await db.from("service_requests").insert({client_name,phone:"Не указан",address,service_type,description,status:"new"}).select("id,created_at").single();
-   if(error)throw error;
-   const botToken=Deno.env.get("TELEGRAM_BOT_TOKEN")||"";
-   if(botToken){
-    try{
-     const notice="📩 Новая заявка VELTOR №"+data.id+"\nИмя: "+client_name+"\nУслуга: "+service_type+"\nАдрес: "+(address||"не указан")+"\nОписание: "+description;
-     await fetch("https://api.telegram.org/bot"+botToken+"/sendMessage",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({chat_id:7573920899,text:notice})});
-    }catch(notifyError){console.error("VELTOR_REQUEST_NOTIFICATION",notifyError);}
-   }
-   return reply({ok:true,request_id:data.id,message:"Заявка отправлена. Мастер свяжется с вами."});
-  }
+  if(action==="public_create_request")return reply({ok:false,error:"Заявки доступны только зарегистрированным клиентам. Откройте чат VELTOR и используйте персональную ссылку регистрации от мастера."},403);
   if(action==="public_reviews"){
    const {data,error}=await db.from("job_reviews").select("id,rating,review_text,created_at,jobs(job_title,clients(full_name))").eq("status","approved").order("created_at",{ascending:false}).limit(20);
    if(error)throw error;
@@ -182,17 +181,30 @@ Deno.serve(async(req:Request)=>{
    return reply({ok:true,message:"Список гарантий отправлен в ваш Telegram."});
   }
   if(action==="admin_dashboard"){
-   const [{data:clients,error:ce},{data:jobs,error:je},{data:agreements,error:age},{data:expenses,error:ee},{data:reviews,error:re},{data:requests,error:qe}]=await Promise.all([
+   const [{data:clients,error:ce},{data:jobs,error:je},{data:agreements,error:age},{data:masters,error:me},{data:reviews,error:re},{data:requests,error:qe}]=await Promise.all([
     db.from("clients").select("*").order("created_at",{ascending:false}),
     db.from("jobs").select(safeSelect).order("created_at",{ascending:false}),
     db.from("job_agreements").select("*"),
-    db.from("finance_expenses").select("*").order("spent_on",{ascending:false}).limit(200),
+    db.from("masters").select("*").order("created_at",{ascending:false}),
     db.from("job_reviews").select("*,jobs(job_title,clients(full_name))").order("created_at",{ascending:false}).limit(200),
     db.from("service_requests").select("*").order("created_at",{ascending:false}).limit(100)
    ]);
-   if(ce)throw ce;if(je)throw je;if(age)throw age;if(ee)throw ee;if(re)throw re;if(qe)throw qe;
+   if(ce)throw ce;if(je)throw je;if(age)throw age;if(me)throw me;if(re)throw re;if(qe)throw qe;
    const jobsWithAgreements=(jobs||[]).map((j:any)=>({...j,agreement:(agreements||[]).find((a:any)=>a.job_id===j.id)||null}));
-   return reply({ok:true,role:"admin",clients:clients||[],jobs:await photos(jobsWithAgreements),expenses:expenses||[],reviews:reviews||[],requests:requests||[]});
+   return reply({ok:true,role:"admin",clients:clients||[],jobs:await photos(jobsWithAgreements),masters:masters||[],reviews:reviews||[],requests:requests||[]});
+  }
+  if(action==="admin_create_master"){
+   const full_name=String(b.full_name||"").trim().slice(0,160),specialty=String(b.specialty||"Другое").trim().slice(0,80);
+   if(!full_name)return reply({ok:false,error:"Укажите имя и фамилию мастера."},400);
+   const {data,error}=await db.from("masters").insert({full_name,specialty,is_active:true}).select().single();
+   if(error)throw error;return reply({ok:true,master:data});
+  }
+  if(action==="admin_set_master_active"){
+   const id=Number(b.id),is_active=!!b.is_active;
+   if(!Number.isSafeInteger(id))return reply({ok:false,error:"Неверный ID мастера."},400);
+   const {data,error}=await db.from("masters").update({is_active}).eq("id",id).select().maybeSingle();
+   if(error)throw error;if(!data)return reply({ok:false,error:"Мастер не найден."},404);
+   return reply({ok:true,master:data});
   }
   if(action==="admin_create_client"){
    const full_name=String(b.full_name||"").trim(),phone=String(b.phone||"").trim();if(!full_name||!phone)return reply({ok:false,error:"Укажите имя и телефон клиента."},400);
@@ -210,19 +222,36 @@ Deno.serve(async(req:Request)=>{
    const mats=Array.isArray(b.materials)?b.materials:[];const rows=mats.map((m:any)=>({material_name:String(m.material_name||"").trim(),quantity:Number(m.quantity??1),price:Number(m.price??0)}));
    if(rows.some((m:any)=>!m.material_name||!Number.isFinite(m.quantity)||m.quantity<0||!Number.isFinite(m.price)||m.price<0))return reply({ok:false,error:"Проверьте список материалов."},400);
    const total=rows.reduce((s:number,m:any)=>s+m.quantity*m.price,0);
-   const material_buyer=String(b.material_buyer||"client");const trip_fee=Number(b.trip_fee||0);if(!["master","client"].includes(material_buyer)||!Number.isInteger(trip_fee)||trip_fee<0||trip_fee>200000||(material_buyer==="master"&&(trip_fee<100000||trip_fee>200000))||(material_buyer==="client"&&trip_fee!==0))return reply({ok:false,error:"Если материалы покупает мастер, поездка должна быть согласована в размере от 100 000 до 200 000 сум. При самостоятельной покупке клиентом поездка — 0 сум."},400);
-   const payload={client_id,job_title,start_date,warranty_months:0,warranty_days:days,warranty_end:addDays(start_date,days),description:b.description?String(b.description):null,video_url:b.video_url?String(b.video_url).slice(0,2000):null,labor_cost:labor,materials_cost:total,third_party_interference:!!b.third_party_interference,third_party_notes:b.third_party_notes?String(b.third_party_notes):null,share_token:crypto.randomUUID().replaceAll("-","")};
+   const material_buyer=String(b.material_buyer||"client"),trip_fee=Number(b.trip_fee||0);
+   if(!["master","client"].includes(material_buyer)||!Number.isInteger(trip_fee)||trip_fee<0||trip_fee>200000||(material_buyer==="master"&&(trip_fee<100000||trip_fee>200000))||(material_buyer==="client"&&trip_fee!==0))return reply({ok:false,error:"Если материалы покупает мастер, поездка должна составлять от 100 000 до 200 000 сум. Если клиент покупает материалы самостоятельно, поездка не оплачивается."},400);
+   const master_id=b.master_id?Number(b.master_id):null,days_worked=Number(b.days_worked||1);if(master_id!==null&&!Number.isSafeInteger(master_id))return reply({ok:false,error:"Неверный мастер."},400);if(!Number.isInteger(days_worked)||days_worked<1||days_worked>3650)return reply({ok:false,error:"Укажите количество рабочих дней от 1 до 3650."},400);if(master_id!==null){const {data:master,error:masterError}=await db.from("masters").select("id,is_active").eq("id",master_id).maybeSingle();if(masterError)throw masterError;if(!master||!master.is_active)return reply({ok:false,error:"Выбранный мастер не найден или неактивен."},400);}
+   const payload={client_id,master_id,days_worked,job_title,start_date,warranty_months:0,warranty_days:days,warranty_end:addDays(start_date,days),description:b.description?String(b.description):null,video_url:b.video_url?String(b.video_url).slice(0,2000):null,labor_cost:labor,materials_cost:total,third_party_interference:!!b.third_party_interference,third_party_notes:b.third_party_notes?String(b.third_party_notes):null,share_token:crypto.randomUUID().replaceAll("-","")};
    const {data:job,error}=await db.from("jobs").insert(payload).select().single();if(error)throw error;
-   const agreed_total=labor+total+trip_fee;const {error:agreementInsertError}=await db.from("job_agreements").insert({job_id:job.id,material_buyer,trip_fee,labor_cost:labor,materials_cost:total,agreed_total});if(agreementInsertError)throw agreementInsertError;
    if(rows.length){const {error:me}=await db.from("materials").insert(rows.map((m:any)=>({...m,job_id:job.id})));if(me)throw me;}
+   const agreed_total=labor+total+trip_fee;
+   const {error:agreementInsertError}=await db.from("job_agreements").insert({job_id:job.id,material_buyer,trip_fee,labor_cost:labor,materials_cost:total,agreed_total});
+   if(agreementInsertError)throw agreementInsertError;
    await db.from("warranty_history").insert({job_id:job.id,event_description:"Создана гарантийная запись"});
    const {data:full,error:fe}=await db.from("jobs").select(safeSelect).eq("id",job.id).single();if(fe)throw fe;const [result]=await photos([full]);return reply({ok:true,job:result});
+  }
+  if(action==="admin_delete_job"){
+   const id=Number(b.id);if(!Number.isSafeInteger(id))return reply({ok:false,error:"Неверный номер гарантийной записи."},400);
+   const {data:photosToRemove,error:pe}=await db.from("job_photos").select("file_path").eq("job_id",id);if(pe)throw pe;
+   const paths=(photosToRemove||[]).map((x:any)=>x.file_path).filter(Boolean);
+   if(paths.length){const {error:storageError}=await db.storage.from("job-photos").remove(paths);if(storageError)throw storageError;}
+   const {error:reviewsError}=await db.from("job_reviews").delete().eq("job_id",id);if(reviewsError)throw reviewsError;
+   const {error:expensesError}=await db.from("finance_expenses").update({job_id:null}).eq("job_id",id);if(expensesError)throw expensesError;
+   for(const table of ["materials","warranty_history","job_photos"]){const {error}=await db.from(table).delete().eq("job_id",id);if(error)throw error;}
+   const {data:deleted,error}=await db.from("jobs").delete().eq("id",id).select("id").maybeSingle();
+   if(error)throw error;if(!deleted)return reply({ok:false,error:"Гарантийная запись не найдена."},404);
+   return reply({ok:true,message:"Гарантийная запись удалена."});
   }
   if(action==="admin_update_job"){
    const id=Number(b.id);if(!Number.isSafeInteger(id))return reply({ok:false,error:"Неверный номер работы."},400);
    const days=Number(b.warranty_days),start=String(b.start_date||"");if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!Number.isInteger(days)||days<1||days>3650)return reply({ok:false,error:"Проверьте дату и срок гарантии."},400);
    const labor=Number(b.labor_cost||0);if(!Number.isFinite(labor)||labor<0)return reply({ok:false,error:"Некорректная стоимость."},400);
-   const patch={job_title:String(b.job_title||"").trim(),description:b.description?String(b.description):null,video_url:b.video_url?String(b.video_url).slice(0,2000):null,start_date:start,warranty_days:days,warranty_months:0,warranty_end:addDays(start,days),labor_cost:labor,third_party_interference:!!b.third_party_interference,third_party_notes:b.third_party_notes?String(b.third_party_notes):null};
+   const master_id=b.master_id?Number(b.master_id):null,days_worked=Number(b.days_worked||1);if(master_id!==null&&!Number.isSafeInteger(master_id))return reply({ok:false,error:"Неверный мастер."},400);if(!Number.isInteger(days_worked)||days_worked<1||days_worked>3650)return reply({ok:false,error:"Укажите количество рабочих дней от 1 до 3650."},400);if(master_id!==null){const {data:master,error:masterError}=await db.from("masters").select("id,is_active").eq("id",master_id).maybeSingle();if(masterError)throw masterError;if(!master||!master.is_active)return reply({ok:false,error:"Выбранный мастер не найден или неактивен."},400);}
+   const patch={master_id,days_worked,job_title:String(b.job_title||"").trim(),description:b.description?String(b.description):null,video_url:b.video_url?String(b.video_url).slice(0,2000):null,start_date:start,warranty_days:days,warranty_months:0,warranty_end:addDays(start,days),labor_cost:labor,third_party_interference:!!b.third_party_interference,third_party_notes:b.third_party_notes?String(b.third_party_notes):null};
    const {error}=await db.from("jobs").update(patch).eq("id",id);if(error)throw error;
    if(b.event_description)await db.from("warranty_history").insert({job_id:id,event_description:String(b.event_description).slice(0,1000)});
    return reply({ok:true});
