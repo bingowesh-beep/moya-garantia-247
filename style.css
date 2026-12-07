@@ -43,3 +43,6 @@
 .master-history li{margin:4px 0}
 .master-create-form{border-top:1px solid var(--line);padding-top:16px;margin-top:18px}
 @media(max-width:650px){.master-grid{grid-template-columns:1fr}.master-edit-form{grid-template-columns:1fr}.master-edit-form label,.master-edit-form button{grid-column:1}.master-upload-grid{grid-template-columns:1fr 1fr}}
+
+/* Excel-style labor table matching materials editor */
+.labor-sheet{border:1px solid var(--line);border-radius:12px;padding:10px;background:#fbfdff;margin:8px 0;overflow-x:auto}.labor-sheet table{min-width:560px}.labor-sheet td{padding:6px}.labor-sheet input{min-width:82px;padding:9px 8px;margin:0;font-size:13px}.labor-sheet .work-description{min-width:210px;width:100%}.labor-sheet .work-line-total{font-weight:700;color:var(--blue)}.labor-sheet .work-remove{padding:7px 11px}
