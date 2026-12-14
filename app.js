@@ -46,7 +46,7 @@ function publicWelcome(){
   const mediaFiles=[...(form.querySelector('input[name="request_media"]')?.files||[])];
   if(mediaFiles.length>5){result.textContent="Можно прикрепить не более 5 файлов.";return;}
   const totalSize=mediaFiles.reduce((sum,file)=>sum+file.size,0);
-  if(mediaFiles.some(file=>file.size>20*1024*1024)||totalSize>50*1024*1024){result.textContent="Размер одного файла — до 20 МБ, общий размер — до 50 МБ.";return;}
+  if(mediaFiles.some(file=>file.size>6*1024*1024)||totalSize>30*1024*1024){result.textContent="Размер одного файла — до 6 МБ, общий размер — до 30 МБ.";return;}
   button.disabled=true;button.textContent="Отправляем…";result.textContent="Создаём заявку и подготавливаем вложения…";
   try{
    const r=await request("public_create_request",{
