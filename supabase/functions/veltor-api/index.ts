@@ -10,7 +10,7 @@ const cors = {
 };
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), {status, headers:cors});
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {auth:{persistSession:false,autoRefreshToken:false}});
-const safeSelect = "*, clients(id,full_name,phone,telegram_id), masters(id,full_name,specialty), materials(*), warranty_history(*), job_photos(*)";
+const safeSelect = "*, clients(id,full_name,phone,telegram_id), masters(id,full_name,specialty), labor_items(*), materials(*), warranty_history(*), job_photos(*)";
 async function sha(s:string){const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");}
 async function legacyPhotoUrls(job:any){
  if(!job?.share_token||!Array.isArray(job.job_photos)||!job.job_photos.length)return {};
@@ -113,7 +113,7 @@ Deno.serve(async(req:Request)=>{
   }
   if(action==="client_jobs"){
    const token=String(b.share_token||"");if(!/^[a-f0-9]{32}$/.test(token))return reply({ok:false,error:"Ссылка недействительна."},404);
-   const {data:job,error}=await db.from("jobs").select("*,clients(full_name),masters(id,full_name,specialty),materials(*),warranty_history(*),job_photos(*)").eq("share_token",token).maybeSingle();
+   const {data:job,error}=await db.from("jobs").select("*,clients(full_name),masters(id,full_name,specialty),labor_items(*),materials(*),warranty_history(*),job_photos(*)").eq("share_token",token).maybeSingle();
    if(error)throw error;if(!job)return reply({ok:false,error:"Гарантийная запись не найдена."},404);
    const {data:agreement,error:agreementError}=await db.from("job_agreements").select("*").eq("job_id",job.id).maybeSingle();if(agreementError)throw agreementError;
    const [full]=await photos([job]);return reply({ok:true,client:{full_name:job.clients?.full_name||"Клиент"},jobs:[full],agreement:agreement||null});
@@ -125,7 +125,67 @@ Deno.serve(async(req:Request)=>{
    const {error:ue}=await db.from("job_agreements").update({terms_accepted:true,price_accepted:true,trip_accepted:true,delivery_accepted:true,market_price_accepted:true,accepted_at:new Date().toISOString()}).eq("id",agreement.id);if(ue)throw ue;
    return reply({ok:true,message:"Соглашение клиента сохранено."});
   }
-  if(action==="public_create_request")return reply({ok:false,error:"Заявки доступны только зарегистрированным клиентам. Откройте чат VELTOR и используйте персональную ссылку регистрации от мастера."},403);
+  if(action==="public_create_request"){
+   const client_name=String(b.client_name||"").trim().slice(0,120);
+   const phone=String(b.phone||"").trim().slice(0,40);
+   const address=String(b.address||"").trim().slice(0,240);
+   const service_type=String(b.service_type||"").trim().slice(0,80);
+   const description=String(b.description||"").trim().slice(0,2000);
+   const honeypot=String(b.website||"").trim();
+   const incomingMedia=Array.isArray(b.media)?b.media:[];
+   const allowedTypes=new Set(["image/jpeg","image/png","image/webp","video/mp4","video/quicktime","video/webm"]);
+   if(honeypot)return reply({ok:true,message:"Заявка принята."});
+   if(client_name.length<2||phone.replace(/\\D/g,"").length<7||!address||!service_type||description.length<5)
+    return reply({ok:false,error:"Заполните имя, телефон, адрес, вид услуги и описание проблемы."},400);
+   if(incomingMedia.length>5)return reply({ok:false,error:"Можно прикрепить не более 5 файлов."},400);
+   let totalBytes=0;
+   for(const item of incomingMedia){
+    const type=String(item?.content_type||"").toLowerCase(),size=Number(item?.size||0);
+    if(!allowedTypes.has(type)||!Number.isSafeInteger(size)||size<1||size>6*1024*1024)
+     return reply({ok:false,error:"Поддерживаются фото JPG, PNG, WEBP и видео MP4, MOV, WEBM размером до 20 МБ каждое."},400);
+    totalBytes+=size;
+   }
+   if(totalBytes>30*1024*1024)return reply({ok:false,error:"Общий размер вложений не должен превышать 30 МБ."},400);
+   const {count,error:rateError}=await db.from("service_requests").select("id",{count:"exact",head:true}).eq("phone",phone).gt("created_at",new Date(Date.now()-10*60*1000).toISOString());
+   if(rateError)throw rateError;
+   if((count||0)>=3)return reply({ok:false,error:"С этого номера уже отправлено несколько заявок. Попробуйте через 10 минут."},429);
+   const {data:created,error}=await db.from("service_requests").insert({
+    client_name,phone,address,service_type,description,telegram_id:null,telegram_username:null,media_file_ids:[],status:"new",client_id:null
+   }).select("id,created_at").single();
+   if(error)throw error;
+   const bucket="service-request-media";
+   const {data:buckets,error:bucketListError}=await db.storage.listBuckets();
+   if(bucketListError)throw bucketListError;
+   if(!(buckets||[]).some((x:any)=>x.name===bucket)){
+    const {error:createBucketError}=await db.storage.createBucket(bucket,{public:false});
+    if(createBucketError){
+     const {data:checkBuckets,error:checkError}=await db.storage.listBuckets();
+     if(checkError||!(checkBuckets||[]).some((x:any)=>x.name===bucket))throw createBucketError;
+    }
+   }
+   const stored:any[]=[];
+   const uploads:any[]=[];
+   for(let i=0;i<incomingMedia.length;i++){
+    const item=incomingMedia[i],type=String(item.content_type).toLowerCase();
+    const original=String(item.file_name||"file").replace(/[^a-zA-Z0-9._-]/g,"_").slice(-100);
+    const ext=(original.includes(".")?original.split(".").pop():"")||({"image/jpeg":"jpg","image/png":"png","image/webp":"webp","video/mp4":"mp4","video/quicktime":"mov","video/webm":"webm"} as Record<string,string>)[type];
+    const path=created.id+"/"+crypto.randomUUID()+"."+ext;
+    const {data:signed,error:signedError}=await db.storage.from(bucket).createSignedUploadUrl(path);
+    if(signedError)throw signedError;
+    stored.push({type:type.startsWith("video/")?"video":"photo",file_path:path,file_name:original,content_type:type,size:Number(item.size)});
+    uploads.push({path,token:signed.token});
+   }
+   if(stored.length){
+    const {error:updateMediaError}=await db.from("service_requests").update({media_file_ids:stored}).eq("id",created.id);
+    if(updateMediaError)throw updateMediaError;
+   }
+   const botToken=Deno.env.get("TELEGRAM_BOT_TOKEN")||"";
+   if(botToken){
+    const msg="🆕 Новая заявка VELTOR №"+created.id+"\\n\\nИмя: "+client_name+"\\nТелефон: "+phone+"\\nАдрес: "+address+"\\nУслуга: "+service_type+"\\nОписание: "+description+(stored.length?"\\nВложения: "+stored.length+" (открыть в панели администратора)":"");
+    try{await fetch("https://api.telegram.org/bot"+botToken+"/sendMessage",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({chat_id:7573920899,text:msg})});}catch(e){console.error("VELTOR_REQUEST_NOTIFY",e);}
+   }
+   return reply({ok:true,request_id:created.id,uploads,message:"Заявка №"+created.id+" отправлена. Мы свяжемся с вами."});
+  }
   if(action==="public_reviews"){
    const {data,error}=await db.from("job_reviews").select("id,rating,review_text,created_at,jobs(job_title,clients(full_name))").eq("status","approved").order("created_at",{ascending:false}).limit(20);
    if(error)throw error;
@@ -162,6 +222,14 @@ Deno.serve(async(req:Request)=>{
    if(!Number.isSafeInteger(id)||!["new","in_progress","completed","cancelled"].includes(status))return reply({ok:false,error:"Неверный статус заявки."},400);
    const {error}=await db.from("service_requests").update({status}).eq("id",id);if(error)throw error;return reply({ok:true});
   }
+  if(action==="admin_delete_request"){
+   const id=Number(b.id);
+   if(!Number.isSafeInteger(id)||id<=0)return reply({ok:false,error:"Неверный номер заявки."},400);
+   const {data,error}=await db.from("service_requests").delete().eq("id",id).select("id").maybeSingle();
+   if(error)throw error;
+   if(!data)return reply({ok:false,error:"Заявка не найдена или уже удалена."},404);
+   return reply({ok:true});
+  }
   if(action==="admin_moderate_review"){
    const id=Number(b.id),status=String(b.status||"");
    if(!Number.isSafeInteger(id)||!["approved","hidden"].includes(status))return reply({ok:false,error:"Неверное действие с отзывом."},400);
@@ -192,7 +260,16 @@ Deno.serve(async(req:Request)=>{
    if(ce)throw ce;if(je)throw je;if(age)throw age;if(me)throw me;if(re)throw re;if(qe)throw qe;
    const jobsWithAgreements=(jobs||[]).map((j:any)=>({...j,agreement:(agreements||[]).find((a:any)=>a.job_id===j.id)||null}));
    const mastersWithPrivateUrls=await Promise.all((masters||[]).map(async(m:any)=>{let photo_url=null,document_url=null;if(m.photo_path){const {data}=await db.storage.from("master-private").createSignedUrl(m.photo_path,3600);photo_url=data?.signedUrl||null;}if(m.document_path){const {data}=await db.storage.from("master-private").createSignedUrl(m.document_path,3600);document_url=data?.signedUrl||null;}return {...m,photo_url,document_url};}));
-   return reply({ok:true,role:"admin",clients:clients||[],jobs:await photos(jobsWithAgreements),masters:mastersWithPrivateUrls,reviews:reviews||[],requests:requests||[]});
+   const requestsWithMedia=await Promise.all((requests||[]).map(async(r:any)=>{
+    const media=Array.isArray(r.media_file_ids)?r.media_file_ids:[];
+    r.media_file_ids=await Promise.all(media.map(async(m:any)=>{
+     if(!m?.file_path)return m;
+     const {data,error}=await db.storage.from("service-request-media").createSignedUrl(m.file_path,3600);
+     return {...m,signed_url:error?null:data?.signedUrl||null};
+    }));
+    return r;
+   }));
+   return reply({ok:true,role:"admin",clients:clients||[],jobs:await photos(jobsWithAgreements),masters:mastersWithPrivateUrls,reviews:reviews||[],requests:requestsWithMedia});
   }
   if(action==="admin_create_master"){
    const full_name=String(b.full_name||"").trim().slice(0,160),phone=String(b.phone||"").trim().slice(0,40),specialty=String(b.specialty||"Другое").trim().slice(0,80);
@@ -226,6 +303,24 @@ Deno.serve(async(req:Request)=>{
    if(oldPath)await db.storage.from("master-private").remove([oldPath]);
    return reply({ok:true,kind});
   }
+  if(action==="admin_delete_master"){
+   const id=Number(b.id);
+   if(!Number.isSafeInteger(id))return reply({ok:false,error:"Неверный ID мастера."},400);
+   const {data:master,error:masterError}=await db.from("masters").select("id,full_name,specialty,photo_path,document_path").eq("id",id).maybeSingle();
+   if(masterError)throw masterError;
+   if(!master)return reply({ok:false,error:"Мастер не найден."},404);
+   const {error:snapshotError}=await db.from("jobs").update({master_name_snapshot:master.full_name,master_specialty_snapshot:master.specialty,master_id:null}).eq("master_id",id);
+   if(snapshotError)throw snapshotError;
+   const {data:deleted,error:deleteError}=await db.from("masters").delete().eq("id",id).select("id").maybeSingle();
+   if(deleteError)throw deleteError;
+   if(!deleted)return reply({ok:false,error:"Не удалось удалить мастера."},409);
+   const paths=[master.photo_path,master.document_path].filter(Boolean);
+   if(paths.length){
+    const {error:storageError}=await db.storage.from("master-private").remove(paths);
+    if(storageError)console.error("VELTOR_MASTER_FILE_CLEANUP",storageError);
+   }
+   return reply({ok:true,deleted:true,message:"Мастер полностью удалён. Старые работы и гарантии сохранены."});
+  }
   if(action==="admin_set_master_active"){
    const id=Number(b.id),is_active=!!b.is_active;
    if(!Number.isSafeInteger(id))return reply({ok:false,error:"Неверный ID мастера."},400);
@@ -245,7 +340,9 @@ Deno.serve(async(req:Request)=>{
   if(action==="admin_create_job"){
    const client_id=Number(b.client_id),job_title=String(b.job_title||"").trim(),start_date=String(b.start_date||""),days=Number(b.warranty_days);
    if(!Number.isSafeInteger(client_id)||!job_title||!/^\d{4}-\d{2}-\d{2}$/.test(start_date)||!Number.isInteger(days)||days<1||days>3650)return reply({ok:false,error:"Проверьте клиента, название, дату и срок гарантии."},400);
-   const labor=Number(b.labor_cost||0);if(!Number.isFinite(labor)||labor<0)return reply({ok:false,error:"Некорректная стоимость работы."},400);
+   const laborItems=Array.isArray(b.labor_items)?b.labor_items.map((x:any)=>({work_name:String(x.work_name||"").trim(),description:String(x.description||"").trim(),quantity:Number(x.quantity??1),unit_price:Number(x.unit_price??0)})).filter((x:any)=>x.work_name):[];
+   if(laborItems.some((x:any)=>x.work_name.length>300||!Number.isFinite(x.quantity)||x.quantity<0||!Number.isFinite(x.unit_price)||x.unit_price<0))return reply({ok:false,error:"Проверьте список работ, количество и цену."},400);
+   const labor=Array.isArray(b.labor_items)?laborItems.reduce((s:number,x:any)=>s+x.quantity*x.unit_price,0):Number(b.labor_cost||0);if(!Number.isFinite(labor)||labor<0)return reply({ok:false,error:"Некорректная стоимость работы."},400);
    const mats=Array.isArray(b.materials)?b.materials:[];const rows=mats.map((m:any)=>({material_name:String(m.material_name||"").trim(),quantity:Number(m.quantity??1),price:Number(m.price??0)}));
    if(rows.some((m:any)=>!m.material_name||!Number.isFinite(m.quantity)||m.quantity<0||!Number.isFinite(m.price)||m.price<0))return reply({ok:false,error:"Проверьте список материалов."},400);
    const total=rows.reduce((s:number,m:any)=>s+m.quantity*m.price,0);
@@ -254,6 +351,7 @@ Deno.serve(async(req:Request)=>{
    const master_id=b.master_id?Number(b.master_id):null,days_worked=Number(b.days_worked||1);if(master_id!==null&&!Number.isSafeInteger(master_id))return reply({ok:false,error:"Неверный мастер."},400);if(!Number.isInteger(days_worked)||days_worked<1||days_worked>3650)return reply({ok:false,error:"Укажите количество рабочих дней от 1 до 3650."},400);if(master_id!==null){const {data:master,error:masterError}=await db.from("masters").select("id,is_active").eq("id",master_id).maybeSingle();if(masterError)throw masterError;if(!master||!master.is_active)return reply({ok:false,error:"Выбранный мастер не найден или неактивен."},400);}
    const payload={client_id,master_id,days_worked,job_title,start_date,warranty_months:0,warranty_days:days,warranty_end:addDays(start_date,days),description:b.description?String(b.description):null,video_url:b.video_url?String(b.video_url).slice(0,2000):null,labor_cost:labor,materials_cost:total,third_party_interference:!!b.third_party_interference,third_party_notes:b.third_party_notes?String(b.third_party_notes):null,share_token:crypto.randomUUID().replaceAll("-","")};
    const {data:job,error}=await db.from("jobs").insert(payload).select().single();if(error)throw error;
+   if(laborItems.length){const {error:li}=await db.from("labor_items").insert(laborItems.map((x:any)=>({...x,job_id:job.id})));if(li)throw li;}
    if(rows.length){const {error:me}=await db.from("materials").insert(rows.map((m:any)=>({...m,job_id:job.id})));if(me)throw me;}
    const agreed_total=labor+total+trip_fee+delivery_fee;
    const {error:agreementInsertError}=await db.from("job_agreements").insert({job_id:job.id,material_buyer,trip_fee,delivery_fee,labor_cost:labor,materials_cost:total,agreed_total});
@@ -276,11 +374,14 @@ Deno.serve(async(req:Request)=>{
   if(action==="admin_update_job"){
    const id=Number(b.id);if(!Number.isSafeInteger(id))return reply({ok:false,error:"Неверный номер работы."},400);
    const days=Number(b.warranty_days),start=String(b.start_date||"");if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!Number.isInteger(days)||days<1||days>3650)return reply({ok:false,error:"Проверьте дату и срок гарантии."},400);
-   const labor=Number(b.labor_cost||0);if(!Number.isFinite(labor)||labor<0)return reply({ok:false,error:"Некорректная стоимость."},400);
+   const laborItems=Array.isArray(b.labor_items)?b.labor_items.map((x:any)=>({work_name:String(x.work_name||"").trim(),description:String(x.description||"").trim(),quantity:Number(x.quantity??1),unit_price:Number(x.unit_price??0)})).filter((x:any)=>x.work_name):[];
+   if(laborItems.some((x:any)=>x.work_name.length>300||!Number.isFinite(x.quantity)||x.quantity<0||!Number.isFinite(x.unit_price)||x.unit_price<0))return reply({ok:false,error:"Проверьте список работ, количество и цену."},400);
+   const labor=Array.isArray(b.labor_items)?laborItems.reduce((s:number,x:any)=>s+x.quantity*x.unit_price,0):Number(b.labor_cost||0);if(!Number.isFinite(labor)||labor<0)return reply({ok:false,error:"Некорректная стоимость."},400);
    const master_id=b.master_id?Number(b.master_id):null,days_worked=Number(b.days_worked||1);if(master_id!==null&&!Number.isSafeInteger(master_id))return reply({ok:false,error:"Неверный мастер."},400);if(!Number.isInteger(days_worked)||days_worked<1||days_worked>3650)return reply({ok:false,error:"Укажите количество рабочих дней от 1 до 3650."},400);if(master_id!==null){const {data:master,error:masterError}=await db.from("masters").select("id,is_active").eq("id",master_id).maybeSingle();if(masterError)throw masterError;if(!master||!master.is_active)return reply({ok:false,error:"Выбранный мастер не найден или неактивен."},400);}
    const materialsCost=Number(b.materials_cost||0);if(!Number.isFinite(materialsCost)||materialsCost<0)return reply({ok:false,error:"Некорректная стоимость материалов."},400);
    const patch={master_id,days_worked,job_title:String(b.job_title||"").trim(),description:b.description?String(b.description):null,video_url:b.video_url?String(b.video_url).slice(0,2000):null,start_date:start,warranty_days:days,warranty_months:0,warranty_end:addDays(start,days),labor_cost:labor,materials_cost:materialsCost,third_party_interference:!!b.third_party_interference,third_party_notes:b.third_party_notes?String(b.third_party_notes):null};
    const {error}=await db.from("jobs").update(patch).eq("id",id);if(error)throw error;
+   if(Array.isArray(b.labor_items)){const {error:archiveLabor}=await db.from("labor_items").update({is_deleted:true}).eq("job_id",id).eq("is_deleted",false);if(archiveLabor)throw archiveLabor;if(laborItems.length){const {error:insertLabor}=await db.from("labor_items").insert(laborItems.map((x:any)=>({...x,job_id:id})));if(insertLabor)throw insertLabor;}}
    const {data:agreement,error:agreementError}=await db.from("job_agreements").select("id,labor_cost,materials_cost,trip_fee,delivery_fee").eq("job_id",id).maybeSingle();if(agreementError)throw agreementError;
    const deliveryFee=Number(b.delivery_fee??agreement?.delivery_fee??0);if(!Number.isInteger(deliveryFee)||deliveryFee<0)return reply({ok:false,error:"Некорректная стоимость доставки."},400);if(agreement&&(Number(agreement.labor_cost)!==labor||Number(agreement.materials_cost)!==materialsCost||Number(agreement.delivery_fee||0)!==deliveryFee)){const {error:agreementUpdateError}=await db.from("job_agreements").update({labor_cost:labor,materials_cost:materialsCost,delivery_fee:deliveryFee,agreed_total:labor+materialsCost+Number(agreement.trip_fee||0)+deliveryFee,terms_accepted:false,price_accepted:false,trip_accepted:false,delivery_accepted:false,market_price_accepted:false,accepted_at:null}).eq("id",agreement.id);if(agreementUpdateError)throw agreementUpdateError;}
    if(b.event_description)await db.from("warranty_history").insert({job_id:id,event_description:String(b.event_description).slice(0,1000)});
